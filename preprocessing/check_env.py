@@ -126,15 +126,16 @@ def check_machine(conf, c: Checks, listed_pairs: Optional[int]):
         c.report(memory >= peak * 1.3, f'memory for dedup: about {peak:,.0f} GB at its peak, {memory:,.0f} GB available')
 
 
-def check_gpus(conf, c: Checks, quick: bool):
+def check_gpus(conf, c: Checks, quick: bool) -> List[str]:
+    """Returns the devices the score step will use ([] if none)."""
     from nmt_utils.environment import gpu_devices
     devices = visible_gpus()
     c.report(bool(devices), f'GPUs visible: {devices or "none"} (the score step needs at least one)')
     if not devices:
-        return
+        return []
     if conf.gpus is not None and not all(i < len(devices) for i in conf.gpus):
         c.report(False, f'data_args.gpus {conf.gpus} are visible (only {len(devices)} are)')
-        return
+        return []
     used = gpu_devices(conf)  # the devices the score step will take: data_args.gpus, or every visible one
     print(f'  the score step uses GPUs {used} (data_args.gpus={conf.gpus})')
     try:
@@ -152,6 +153,7 @@ def check_gpus(conf, c: Checks, quick: bool):
                                           'leave this GPU out with data_args.gpus')
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         c.note(f'nvidia-smi query failed: {error}')
+    return used
 
 
 def check_packages(c: Checks):
@@ -207,8 +209,10 @@ def check_models(conf, c: Checks):
         c.report(bool(np.isfinite(scores).all() and scores[0] > 0.8 and scores[1] < 0.5),
                  f'LaBSE {s.labse_model} runs on the GPU: translation {scores[0]:.2f}, unrelated pair {scores[1]:.2f}')
     except Exception as error:  # noqa: BLE001
-        c.report(False, f'LaBSE {s.labse_model}: {type(error).__name__}: {error}. It must be in {conf.hf_cache}/hub '
-                        f'(copy models--sentence-transformers--LaBSE there; see SPACE.md)')
+        missing = 'memory' not in str(error).lower()
+        c.report(False, f'LaBSE {s.labse_model}: {type(error).__name__}: {error}' + (
+            f'. It must be in {conf.hf_cache}/hub (copy models--sentence-transformers--LaBSE there; see SPACE.md)'
+            if missing else ''))
 
     if s.bicleaner_cmd:
         program = shlex.split(s.bicleaner_cmd)[0]
@@ -320,7 +324,11 @@ def main(argv=None) -> int:
     listed, zip_bytes = check_network(conf, c, corpora)
     check_disk(conf, c, listed, zip_bytes)
     check_machine(conf, c, listed)
-    check_gpus(conf, c, args.quick)
+    used = check_gpus(conf, c, args.quick)
+    if used:
+        # Test torch and LaBSE on a GPU the run will use, as each score worker does: never on a busy GPU 0.
+        os.environ['CUDA_VISIBLE_DEVICES'] = used[0]
+        print(f'  GPU tests below run on GPU {used[0]}')
     check_packages(c)
     if not args.quick:
         check_models(conf, c)

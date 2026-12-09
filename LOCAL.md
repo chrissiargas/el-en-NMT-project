@@ -1,0 +1,163 @@
+# Filtering every OPUS el-en corpus on a local machine
+
+The whole run, from `git clone` to the filtered corpus, on any Linux machine with internet access and an
+NVIDIA GPU. (Space cannot download OPUS or Hugging Face models: see `SPACE.md`, "Network".)
+
+What the machine needs:
+
+| | Needed | Why |
+| --- | --- | --- |
+| disk | about 300 GB free in one folder (`$D` below) | 19 GB of OPUS archives, then every stage of 233M pairs |
+| memory | 20 GB free | dedup holds every pair's hashes: about 14 GB at its peak |
+| GPU | one or more free NVIDIA GPUs, 8 GB or more | LaBSE scoring, one worker per GPU (one RTX 2080 Ti: about a day) |
+| CPUs | as many as possible | used automatically, limited to one process per 1.5 GB of memory |
+| network | opus.nlpl.eu, object.pouta.csc.fi, huggingface.co, github.com, dl.fbaipublicfiles.com | downloads |
+
+It takes about 1.5–2 days: under an hour of downloads, several hours of CPU steps, about a day of scoring.
+Each command below is one line.
+
+## 1. Code
+
+```bash
+mkdir -p ~/PycharmProjects && cd ~/PycharmProjects && git clone https://github.com/chrissiargas/el-en-NMT-project.git && cd el-en-NMT-project
+```
+(The repo is private: git asks for your GitHub user name and a token as the password.) Every later command
+runs from this folder.
+
+## 2. Python env
+
+Python 3.12 in its own conda env:
+```bash
+conda create -n el-en-nmt python=3.12 -y && conda activate el-en-nmt
+```
+(Without conda: `python3.12 -m venv ~/venvs/el-en-nmt && source ~/venvs/el-en-nmt/bin/activate`.)
+
+Which torch build to install depends on the NVIDIA driver:
+```bash
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+```
+- **Driver 580 or newer:** the pinned versions, as on space (torch 2.14.0 for CUDA 13):
+  ```bash
+  pip install -r requirements-space.txt
+  ```
+- **Driver 570 to 579:** torch for CUDA 12.8 (the local workstation runs torch 2.9.1+cu128), then the rest:
+  ```bash
+  pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu128 && grep -v "^torch" requirements-space.txt | pip install -r /dev/stdin
+  ```
+- **Older driver:** pick the matching CUDA build at https://pytorch.org/get-started/locally/, install torch
+  from it, then run the second half of the line above.
+
+## 3. Config for this machine
+
+The data folder, `$D`, needs about 300 GB free. On the lab server use the shared disk: GlotLID and LaBSE are
+already in its cache there, and anything already downloaded is reused.
+```bash
+export D=/data-sinno/c.siargkas/datasets/el-en-nmt && mkdir -p $D && df -h $D
+```
+Write `config/my_config_local.yaml`: the local config with every path under `$D`, CPU workers detected
+automatically, and the GPUs to score on. Check `nvidia-smi` first and list only GPUs nobody else is using
+(here 2 and 3; leave the last argument out to use every GPU):
+```bash
+python -c "import yaml, sys; D = sys.argv[1].rstrip('/'); G = yaml.safe_load(sys.argv[2]) if len(sys.argv) > 2 else None; c = yaml.safe_load(open('config/my_config_tts.yaml')); c['data_args'].update(tmpdir=D + '/tmp', hf_cache=D + '/huggingface', dataset_path=D, num_workers=None, gpus=G); c['main_args'].update(results_path=D + '/results', checkpoint_path=D + '/checkpoints'); c['filter_args']['langid']['num_workers'] = None; yaml.safe_dump(c, open('config/my_config_local.yaml', 'w'), sort_keys=False, allow_unicode=True); print('wrote config/my_config_local.yaml: data in', D, '- GPUs', G or 'all visible')" $D "[2, 3]"
+```
+Every other setting is the same as on the other machines: all 75 enabled corpora (OpenSubtitles included),
+LaBSE only (Bicleaner off), the same thresholds. The file holds this machine's paths and GPUs, so git ignores
+it. If the free GPUs change, edit `data_args.gpus` in it, then resume (step 6).
+
+Run one job per data folder at a time: two machines writing the same `$D` would overwrite each other's
+shards.
+
+## 4. Pre-flight check (a few minutes)
+
+```bash
+python preprocessing/check_env.py --config config/my_config_local.yaml
+```
+If GlotLID and LaBSE are not in `$D/huggingface` yet, it downloads them (2.7 GB). It must end with
+`all checks passed`. A `FAIL` line names the problem (see Troubleshooting).
+
+## 5. Smoke run (about 10 minutes)
+
+Four small corpora through every step, into a separate folder (`$D-smoke`):
+```bash
+python preprocessing/run_all.py --config config/my_config_local.yaml --smoke --until pipeline
+```
+It must end with `run_all: done`. Then delete it:
+```bash
+rm -rf $D-smoke
+```
+
+## 6. Full run
+
+```bash
+nohup python preprocessing/run_all.py --config config/my_config_local.yaml --until pipeline > $D/el-en-filter.log 2>&1 &
+```
+- It downloads every corpus, builds the test sets (NTREX, FLORES-200), runs every filtering step, and writes
+  a log folder per run under `$D/el-en/reports/logs/`. `--until pipeline` skips the export step, which packs
+  results for moving them to another machine.
+- Closing the terminal does not stop it. A reboot or suspend does: run the same command again, with `>>` in
+  place of `>`, and it continues where it stopped.
+- Leave the GPU to it while it scores.
+
+## 7. Monitor
+
+In a new terminal, `export D=...` again first.
+```bash
+tail -f $D/el-en-filter.log
+```
+(Ctrl-C stops only `tail`.) Which phase is running, and how each finished one ended:
+```bash
+cat $(cat $D/el-en/reports/logs/LATEST)/status.json
+```
+The cause of a failure:
+```bash
+grep -n -m5 -B2 -A25 "Traceback\|FAIL\|FAILED" $D/el-en-filter.log
+```
+Pairs kept and removed so far, per step and corpus:
+```bash
+python preprocessing/report.py table --config config/my_config_local.yaml
+```
+Stop it (this also stops the step it is running):
+```bash
+pkill -f preprocessing/run_all.py
+```
+
+## 8. Results
+
+The filtered corpus is `$D/el-en/stages/quality/{corpus}/part-*.parquet`: every pair that passed all steps,
+with columns `el`, `en`, `corpus`, `tier`, `doc_id`, `line_id` (position in the OPUS archive), `el_words`,
+`en_words`, `lid_el`, `lid_en`, `labse`.
+
+What each step removed, and why:
+```bash
+python preprocessing/report.py table --config config/my_config_local.yaml
+```
+```bash
+python preprocessing/report.py inspect --config config/my_config_local.yaml --stage rules --corpus HPLT --reason numbers -n 20
+```
+How many pairs fall in each LaBSE score band, with examples:
+```bash
+python preprocessing/report.py bands --config config/my_config_local.yaml --corpus HPLT --column labse --edges 0.6 0.7 0.8
+```
+The thresholds in `filter_args.quality.min_labse` are untuned starting values (0.6 for tier A, 0.7 for the
+others). Change them in `config/my_config_local.yaml`, then apply them. This takes minutes, because the
+scores are kept:
+```bash
+python preprocessing/run_all.py --config config/my_config_local.yaml --from pipeline --until pipeline --steps quality sets report
+```
+
+To copy the results to another machine, `python preprocessing/export.py --config config/my_config_local.yaml`
+packs them into `$D/el-en/export/` (`MANIFEST.md` there says how to unpack).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| check: `FAIL  OPUS ...`, `NTREX ...` or `FLORES ...` with "an HTML page" | a web filter or proxy blocks the site; this machine cannot run it either |
+| check: `FAIL  language ID model` / `LaBSE` | the Hugging Face download failed. Run the check again; behind a proxy, set `HTTPS_PROXY` |
+| check: `FAIL  disk` | choose a bigger `$D` (step 3), or leave OpenSubtitles out: `main_args.tiers: ['A', 'A-', 'B']` in the config (77M pairs fewer) |
+| check: `FAIL  torch ... CUDA: False` | the torch build does not match the driver: step 2 |
+| check: `GPU n ...: in use by another job` | another job holds that GPU: leave it out of `data_args.gpus` (step 3). Ask before stopping anything that is not yours |
+| `Killed`, `Bus error` or a dead worker in dedup or langid | memory: close other programs, or set `data_args.num_workers: 6` and `filter_args.langid.num_workers: 3`, then resume. If dedup itself runs out, leave OpenSubtitles out (see above) |
+| `CUDA out of memory` in score | lower `filter_args.scoring.labse_batch_size` (512 -> 256), then resume |
+| `[raw] FAILED <corpus>` and the run stops after download | a network error survived 3 tries: run the same command again |
+| a Python traceback | send me the traceback with the 20 lines above it |
