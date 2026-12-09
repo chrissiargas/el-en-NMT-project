@@ -1,7 +1,7 @@
 ## The local workstation: the TTS pipeline, and the NMT data copied back from space (SPACE.md, "Use the results
 ## locally"). Same settings as config/my_config.yaml except data_args and the results/checkpoint paths.
 data_args:
-  tmpdir: "tmp"
+  tmpdir: "/data-sinno/c.siargkas/datasets/el-en-nmt/tmp"
   hf_cache: "/data-sinno/c.siargkas/datasets/el-en-nmt/huggingface"
   dataset_path: "/data-sinno/c.siargkas/datasets/el-en-nmt"
   pair: 'el-en'                    # OPUS pair code; all data lives under {dataset_path}/{pair}

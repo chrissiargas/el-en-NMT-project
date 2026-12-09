@@ -26,6 +26,23 @@ Every phase resumes, so after a crash or a notebook restart the same command con
 `B=/data/sdp-asr-segr/common/csiargka`. Everything above is on `/data`, so it is shared by all notebooks and
 survives restarts.
 
+## Network: read this first
+
+As of 2026-12-09, notebook `run105978-hu-asr-large-3` (IP 10.30.65.229) gets nothing from Hugging Face or
+OPUS: `huggingface.co`, `opus.nlpl.eu`, `object.pouta.csc.fi` and `a3s.fi` all return the web filter's 403
+page. The page's own fields say why: `getUserID` 미등록 아이피 (unregistered IP), `getPolicyName` 전체차단 정책
+(block-all policy). Only an allowlist passes: GitHub, `dl.fbaipublicfiles.com`, the Ubuntu archive, PyPI.
+
+To see why a site is blocked:
+```bash
+curl -s -r 0-299 <url> | grep -o "get[A-Za-z]*(){return '[^']*'"
+```
+
+The run needs OPUS (19 GB of archives) and the two models (2.7 GB), so it can only run on space from a
+notebook whose IP the filter has registered. Otherwise those files have to be copied into
+`$B/cache/datasets/el-en-nmt/el-en/downloads/` and `$B/hf/hub` by hand. The local machine reaches all of
+them, so the same run works there: `python preprocessing/run_all.py --config config/my_config_tts.yaml`.
+
 ## 0. Before the first run: push the code
 
 This repo reaches space through GitHub. Commit and push locally; on space, `git pull` (step 1). If an error
@@ -61,21 +78,23 @@ Check:
 ```bash
 ls $B/hf/hub | grep -i "glotlid\|labse"
 ```
-If they are missing, either way works:
+If they are missing, fetch them the way asr-judge-aws fetched its models. The space proxy answers 403 to any
+Hugging Face request that carries a token (`asr-judge.env` sets `HF_TOKEN`), and it throttles each
+connection to about 0.1 MB/s. `$REPO/fetch_models.sh` (asr-judge-aws) therefore downloads anonymously with
+`aria2c`, 16 connections per file. `FETCH_EXCLUDE` skips the files this code does not load: old GlotLID
+versions, and LaBSE's TensorFlow, Flax, ONNX and PyTorch copies. That leaves 2.7 GB instead of 15 GB.
+```bash
+apt-get install -y aria2
+```
+```bash
+cd $REPO && FETCH_EXCLUDE="model_v* *.msgpack onnx/* *pytorch_model.bin *.h5" ./fetch_models.sh cis-lmu/glotlid sentence-transformers/LaBSE
+```
+Each model should end with `ok: ... loads offline`. Interrupted? Run it again: it continues. The models go to
+`$HF_HOME/hub`, which is `$B/hf/hub`, shared by every notebook, so this is needed once.
 
-- **The Hub may be reachable through the proxy.** Try a download with the offline flag lifted for one command:
-  ```bash
-  HF_HOME=$B/hf HF_HUB_OFFLINE=0 python -c "from huggingface_hub import snapshot_download as s; print(s('cis-lmu/glotlid', allow_patterns=['model.bin'])); print(s('sentence-transformers/LaBSE', allow_patterns=['*.json', '*.txt', 'model.safetensors', '1_Pooling/*', '2_Dense/config.json', '2_Dense/model.safetensors']))"
-  ```
-  An error that mentions an HTML page, or `WebKeeper`, means the filter blocks it.
-- **Copy them from the local machine**, where both are in the cache. Pack them locally (2.5 GB):
-  ```bash
-  tar -cf ~/hf-models-for-space.tar -C /data-sinno/c.siargkas/datasets/el-en-nmt/huggingface/hub models--cis-lmu--glotlid models--sentence-transformers--LaBSE
-  ```
-  Then copy the tar to space and unpack it into the cache there:
-  ```bash
-  tar -xf <the tar> -C $B/hf/hub && ls $B/hf/hub | grep -i "glotlid\|labse"
-  ```
+Without that script: the local cache has both models. Pack them locally (2.7 GB),
+`tar -cf ~/hf-models-for-space.tar -C /data-sinno/c.siargkas/datasets/el-en-nmt/huggingface/hub models--cis-lmu--glotlid models--sentence-transformers--LaBSE`,
+bring the tar to space, and run `tar -xf <the tar> -C $B/hf/hub`.
 
 ## 2. Every new notebook (and after every restart)
 
@@ -227,6 +246,7 @@ Columns: `el`, `en`, `doc_id`, `line_id` (position in the OPUS archive), `corpus
 | Symptom | Fix |
 | --- | --- |
 | check: `language ID model glotlid: ... LocalEntryNotFoundError` or `OfflineModeIsEnabled` | GlotLID is not in `$B/hf/hub`: see Models (step 1) |
+| `403 Forbidden` from `huggingface.co`, "Make sure your token has the correct permissions" | the proxy rejects requests that carry a token: download with `HF_TOKEN=` (empty), or use `fetch_models.sh` (step 1) |
 | check: `LaBSE ...: ... couldn't connect` / `not found` | same, for `models--sentence-transformers--LaBSE` |
 | check: `note  OPUS API ...: ... not JSON` | the API is blocked (it is on space as of 2026-12-09). Harmless while the archive store line is `ok`: downloads take their URLs from `config/opus_listing.json` |
 | check: `note  archive host refused ...` | the filter blocks that name of the archive store (`object.pouta.csc.fi` is blocked on space as of 2026-12-09). Harmless while the `OPUS archive store` line is `ok`: downloads use the other name, `a3s.fi`, which serves the same files |

@@ -89,7 +89,13 @@ def check_paths(conf, c: Checks):
         except OSError:
             pass
         c.report(os.access(folder, os.W_OK), f'writable: {folder}')
-    c.report(os.path.isdir(os.path.join(conf.hf_cache, 'hub')), f'HF cache has a hub/ folder: {conf.hf_cache}/hub')
+    hub = os.path.join(conf.hf_cache, 'hub')
+    if os.path.isdir(hub):
+        c.report(True, f'HF cache has a hub/ folder: {hub}')
+    elif os.environ.get('HF_HUB_OFFLINE', '0').lower() in ('1', 'true', 'yes'):
+        c.report(False, f'HF cache has a hub/ folder: {hub} (HF_HUB_OFFLINE is set, so the models must be there)')
+    else:
+        c.note(f'HF cache {hub} is empty: GlotLID and LaBSE will be downloaded there (2.7 GB)')
 
 
 def check_disk(conf, c: Checks, listed_pairs: Optional[int], zip_bytes: Optional[int]):
@@ -121,25 +127,31 @@ def check_machine(conf, c: Checks, listed_pairs: Optional[int]):
 
 
 def check_gpus(conf, c: Checks, quick: bool):
+    from nmt_utils.environment import gpu_devices
     devices = visible_gpus()
     c.report(bool(devices), f'GPUs visible: {devices or "none"} (the score step needs at least one)')
     if not devices:
         return
+    if conf.gpus is not None and not all(i < len(devices) for i in conf.gpus):
+        c.report(False, f'data_args.gpus {conf.gpus} are visible (only {len(devices)} are)')
+        return
+    used = gpu_devices(conf)  # the devices the score step will take: data_args.gpus, or every visible one
+    print(f'  the score step uses GPUs {used} (data_args.gpus={conf.gpus})')
     try:
         out = subprocess.run(['nvidia-smi', '--query-gpu=index,name,memory.used,memory.total',
                               '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=60).stdout
         for line in out.strip().splitlines():
-            index, name, used, total = [x.strip() for x in line.split(',')]
-            if index in devices or os.environ.get('CUDA_VISIBLE_DEVICES') is None:
-                c.report(float(used) < GPU_BUSY_GB * 1024,
-                         f'GPU {index} {name}: {float(used) / 1024:,.1f} of {float(total) / 1024:,.0f} GB in use'
-                         + ('' if float(used) < GPU_BUSY_GB * 1024 else
-                            ' by another job: see `nvidia-smi` and `pgrep -af "vllm|torchrun|python"`; ask before '
-                            'stopping anything'))
+            index, name, mib_used, mib_total = [x.strip() for x in line.split(',')]
+            message = f'GPU {index} {name}: {float(mib_used) / 1024:,.1f} of {float(mib_total) / 1024:,.0f} GB in use'
+            if index not in used:
+                c.note(message + ' (not used by this run)')
+            elif float(mib_used) < GPU_BUSY_GB * 1024:
+                c.report(True, message)
+            else:
+                c.report(False, message + ' by another job: see `nvidia-smi`; ask before stopping anything, or '
+                                          'leave this GPU out with data_args.gpus')
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         c.note(f'nvidia-smi query failed: {error}')
-    if conf.gpus is not None:
-        c.report(all(i < len(devices) for i in conf.gpus), f'data_args.gpus {conf.gpus} are visible')
 
 
 def check_packages(c: Checks):

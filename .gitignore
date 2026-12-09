@@ -13,3 +13,6 @@ runs/
 *.parquet
 *.zip
 .env
+
+# Per-machine config written by the command in LOCAL.md
+config/my_config_local.yaml

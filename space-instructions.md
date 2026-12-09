@@ -91,14 +91,24 @@ terminal. Put anything a later command depends on into the env file.
 
 ## 5. Network restrictions
 
-Outbound traffic goes through a proxy with a web filter (WebKeeper). A blocked request does not time out:
-it returns an HTML "site not accessible" page, which libraries then report as a strange parse or
-communication error.
+Outbound traffic goes through a proxy (`HTTPS_PROXY` and friends, set by the base env file) with a web
+filter (WebKeeper). A blocked request does not time out: it returns HTTP 403 with an HTML "site not
+accessible" page (in Korean). Libraries then report a confusing error: W&B prints the HTML,
+`huggingface_hub` shows only `403 Forbidden: None` and suggests checking the token. The page names the
+reason: the notebook's IP (e.g. 10.30.65.229) is an "unregistered IP" (`미등록 아이피`) under a
+"block-all policy" (`전체차단 정책`), and each site has a category (W&B: IT, Hugging Face: generative AI).
+Registering the notebook's IP or allowing a site is up to the network admins.
+
+To see who answered a failing request:
+
+```bash
+curl -sS -m 20 -o /tmp/probe.txt -w "HTTP %{http_code}\n" <url>; head -c 600 /tmp/probe.txt
+```
 
 | Service | Status |
 | --- | --- |
 | Weights & Biases API | **blocked.** `wandb.init` fails. Use `WANDB_MODE=offline` (or `disabled`); `wandb sync` must be run from a machine that can reach W&B |
-| Hugging Face Hub | treated as offline (`HF_HUB_OFFLINE=1` from the base env file). Models must already be in `$B/hf`; `openai/whisper-large-v3` is there. How new models get onto space is not known **(verify with the user)** |
+| Hugging Face Hub | **blocked** (confirmed with curl, Dec 2026); the base env file sets `HF_HUB_OFFLINE=1`. Every model must already be in `$B/hf`; `openai/whisper-large-v3` is there. To add one: download it on a machine with internet into a scratch `HF_HOME` (`snapshot_download`), copy the whole `hub/models--<org>--<name>/` folder (`blobs/`, `refs/`, `snapshots/`; keep the symlinks, e.g. `rsync -a` or `tar`) into `$B/hf/hub/`, then load it on space with `HF_HUB_OFFLINE=1` |
 | GitHub | `git clone` / `git pull` over HTTPS work, using a token procedure the user already has for `asr-judge-aws` |
 | PyPI | `uv pip install` worked for this project's requirements; whether it reaches PyPI directly or a mirror was not checked **(verify)** |
 
@@ -152,7 +162,7 @@ tail -f $B/logs/<name>.log
    in git, earlier results. Ask the user where each lives and how it can be copied.
 2. Clone the repo into `$B/projects/`, create `$B/<project>.env` and a venv in `$B/venvs/`.
 3. Make sure every model the code loads is already in `$B/hf`, and that the code's cache setting points
-   there.
+   there. Space cannot download from the Hub: list the missing models early and copy them in (§5).
 4. Handle old-machine paths with a prefix map rather than editing data files.
 5. Set `WANDB_MODE=offline` and check that no other online service is required at start-up.
 6. Run a pre-flight check, then a short smoke run (a few steps, one evaluation, one checkpoint) before
