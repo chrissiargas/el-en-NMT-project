@@ -56,10 +56,12 @@ export D=/data-sinno/c.siargkas/datasets/el-en-nmt && mkdir -p $D && df -h $D
 ```
 Write `config/my_config_local.yaml`: the local config with every path under `$D`, CPU workers detected
 automatically, and the GPUs to score on. Check `nvidia-smi` first and list only GPUs nobody else is using
-(here 2 and 3; leave the last argument out to use every GPU):
+(here only 2; leave the last argument out to use every GPU):
 ```bash
-python -c "import yaml, sys; D = sys.argv[1].rstrip('/'); G = yaml.safe_load(sys.argv[2]) if len(sys.argv) > 2 else None; c = yaml.safe_load(open('config/my_config_tts.yaml')); c['data_args'].update(tmpdir=D + '/tmp', hf_cache=D + '/huggingface', dataset_path=D, num_workers=None, gpus=G); c['main_args'].update(results_path=D + '/results', checkpoint_path=D + '/checkpoints'); c['filter_args']['langid']['num_workers'] = None; yaml.safe_dump(c, open('config/my_config_local.yaml', 'w'), sort_keys=False, allow_unicode=True); print('wrote config/my_config_local.yaml: data in', D, '- GPUs', G or 'all visible')" $D "[2, 3]"
+python -c "import yaml, sys; D = sys.argv[1].rstrip('/'); assert D.startswith('/'), 'the data folder must be an absolute path, got ' + D; G = yaml.safe_load(sys.argv[2]) if len(sys.argv) > 2 else None; c = yaml.safe_load(open('config/my_config_tts.yaml')); c['data_args'].update(tmpdir=D + '/tmp', hf_cache=D + '/huggingface', dataset_path=D, num_workers=None, gpus=G); c['main_args'].update(results_path=D + '/results', checkpoint_path=D + '/checkpoints'); c['filter_args']['langid']['num_workers'] = None; yaml.safe_dump(c, open('config/my_config_local.yaml', 'w'), sort_keys=False, allow_unicode=True); print('wrote config/my_config_local.yaml: data in', D, '- GPUs', G or 'all visible')" /data-sinno/c.siargkas/datasets/el-en-nmt "[2]"
 ```
+The first value is the data folder (`$D`), the second the GPU numbers, as `nvidia-smi` numbers them. The folder
+is written out because `$D` is empty in a new terminal: the GPU list would then be taken for the folder.
 Every other setting is the same as on the other machines: all 75 enabled corpora (OpenSubtitles included),
 LaBSE only (Bicleaner off), the same thresholds. The file holds this machine's paths and GPUs, so git ignores
 it. If the free GPUs change, edit `data_args.gpus` in it, then resume (step 6).
