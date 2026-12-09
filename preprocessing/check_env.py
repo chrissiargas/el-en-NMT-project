@@ -210,7 +210,7 @@ def check_network(conf, c: Checks, corpora: List[str]):
 
     The downloads need the archive store; the API only gives their URLs, which constructors/opus.py can also
     take from config/opus_listing.json. So a blocked API is a note, a blocked archive store a FAIL."""
-    from constructors.opus import api_entries, saved_listing, offline_entry, LISTING
+    from constructors.opus import api_entries, saved_listing, offline_entry, archive_urls, LISTING
     source, target = conf.pair.split('-')
     live = {}
     try:
@@ -237,14 +237,22 @@ def check_network(conf, c: Checks, corpora: List[str]):
     sample = 'Books' if 'Books' in conf.registry else corpora[0]
     url = (live[sample]['url'] if sample in live and live[sample]['version'] == conf.registry[sample].version
            else offline_entry(conf, sample)['url'])
-    try:
-        status, kind, head = first_bytes(url)
-        c.report(status in (200, 206) and head[:2] == b'PK',
-                 f'OPUS archive store returns zip files: {url} -> HTTP {status}, {kind or "?"}'
-                 + (', an HTML page (blocked by the web filter?)' if looks_like_html(head) else '')
-                 + ('' if head[:2] == b'PK' else f', starts with {head[:80]!r}'))
-    except Exception as error:  # noqa: BLE001
-        c.report(False, f'OPUS archive store {url}: {type(error).__name__}: {error}')
+    results = []  # (works, message) per host name of the archive store; downloads use the first that works
+    for candidate in archive_urls(url):
+        try:
+            status, kind, head = first_bytes(candidate)
+            results.append((status in (200, 206) and head[:2] == b'PK',
+                            f'{candidate} -> HTTP {status}, {kind or "?"}'
+                            + (', an HTML page (blocked by the web filter?)' if looks_like_html(head) else '')
+                            + ('' if head[:2] == b'PK' else f', starts with {head[:80]!r}')))
+        except Exception as error:  # noqa: BLE001
+            results.append((False, f'{candidate}: {type(error).__name__}: {error}'))
+    works = [m for ok, m in results if ok]
+    c.report(bool(works), 'OPUS archive store returns zip files: '
+             + (works[0] if works else '; '.join(m for _, m in results)))
+    for ok, message in results:
+        if works and not ok:
+            c.note(f'archive host refused, the downloads will skip it: {message}')
 
     have_ntrex = os.path.exists(paths.eval_file(conf, 'ntrex'))
     try:

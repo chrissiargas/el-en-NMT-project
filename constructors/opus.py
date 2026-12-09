@@ -38,6 +38,16 @@ from preprocessing.shards import write_json, write_shard, STATS
 API = 'https://opus.nlpl.eu/opusapi'
 LISTING = os.path.join(dirname(dirname(os.path.abspath(__file__))), 'config', 'opus_listing.json')
 ARCHIVE_URL = 'https://object.pouta.csc.fi/OPUS-{corpus}/{version}/moses/{pair}.txt.zip'
+# The archive store (CSC Allas) answers under both names with the same files. A web filter may block one.
+ARCHIVE_HOSTS = ['object.pouta.csc.fi', 'a3s.fi']
+
+
+def archive_urls(url: str) -> List[str]:
+    """The URL, then the same archive on the store's other host names."""
+    host = url.split('/')[2]
+    if host not in ARCHIVE_HOSTS:
+        return [url]
+    return [url] + [url.replace(f'//{host}/', f'//{other}/', 1) for other in ARCHIVE_HOSTS if other != host]
 
 
 def api_entries(params: Dict) -> List[Dict]:
@@ -101,10 +111,26 @@ class opus:
         os.makedirs(folder, exist_ok=True)
         write_json(entry, os.path.join(folder, 'opus.json'))
         part = target + '.part'
+        urls = archive_urls(entry['url'])
+        for i, url in enumerate(urls):
+            try:
+                self.fetch(corpus, url, part)
+                break
+            except (requests.HTTPError, IOError) as error:
+                if i == len(urls) - 1:
+                    raise
+                print(f'[raw] {corpus}: {url} refused ({type(error).__name__}: {error}); trying {urls[i + 1]}',
+                      flush=True)
+        os.replace(part, target)
+        return target
+
+    @staticmethod
+    def fetch(corpus: str, url: str, part: str):
+        """Download url into part, resuming what part already holds. Fails unless part ends as a zip."""
         done = os.path.getsize(part) if os.path.exists(part) else 0
         headers = {'Range': f'bytes={done}-'} if done else {}
 
-        with requests.get(entry['url'], headers=headers, stream=True, timeout=60) as response:
+        with requests.get(url, headers=headers, stream=True, timeout=60) as response:
             if not (done and response.status_code == 416):  # 416: the .part file already holds every byte
                 response.raise_for_status()
                 if done and response.status_code != 206:  # server ignored the range: start over
@@ -122,9 +148,7 @@ class opus:
 
         if not zipfile.is_zipfile(part):
             os.remove(part)
-            raise IOError(f'{corpus}: {entry["url"]} did not return a zip archive; run again')
-        os.replace(part, target)
-        return target
+            raise IOError(f'{corpus}: {url} did not return a zip archive')
 
     def members(self, archive: zipfile.ZipFile) -> Dict[str, str]:
         found = {}

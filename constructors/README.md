@@ -17,7 +17,7 @@ Run all three before the pipeline: the `decontaminate` step refuses to run while
 
 For each corpus in `config/corpora.yaml` that is enabled and in `main_args.tiers` (or each one named with `--corpora`):
 
-1. **Resolve** the Moses download URL for that corpus and version through the OPUS API. If the API does not answer with JSON (on space a web filter blocks it, while the archive store stays reachable), the URL comes from `config/opus_listing.json`, a saved copy of the API's el-en listing, or else from the store's pattern `object.pouta.csc.fi/OPUS-{corpus}/{version}/moses/el-en.txt.zip`. Refresh the copy with `--audit --save_listing`.
+1. **Resolve** the Moses download URL for that corpus and version through the OPUS API. If the API does not answer with JSON (on space a web filter blocks it, while the archive store stays reachable), the URL comes from `config/opus_listing.json`, a saved copy of the API's el-en listing, or else from the store's pattern `object.pouta.csc.fi/OPUS-{corpus}/{version}/moses/el-en.txt.zip`. Refresh the copy with `--audit --save_listing`. The archive store answers under two names with the same files, `object.pouta.csc.fi` and `a3s.fi`; when one refuses (the filter on space blocks the first), the download tries the other.
 2. **Download** the archive to `downloads/{corpus}/{version}/el-en.txt.zip`. Interrupted downloads resume from the `.part` file, and the API entry is saved next to the archive as `opus.json`.
 3. **Convert** the aligned `.el` / `.en` files into parquet shards of `data_args.shard_size` rows in `stages/raw/{corpus}/part-NNNNN.parquet`.
 
