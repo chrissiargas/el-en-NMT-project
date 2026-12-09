@@ -31,7 +31,8 @@ from preprocessing import paths, report
 from preprocessing.decontaminate import match_key
 from preprocessing.dedup import first_occurrences
 from preprocessing.normalize import LATIN_LETTER, Normalizer
-from preprocessing.shards import MaskFn, read_shard, read_stage, run_stage, write_json
+from nmt_utils.environment import worker_count
+from preprocessing.shards import GB_PER_WORKER, MaskFn, Step, read_shard, read_stage, run_stage, write_json
 
 CAPITALS = 'Α-ΩΆΈΉΊΌΎΏΪΫ'
 LOWER = 'α-ωάέήίόύώϊϋΐΰ'
@@ -148,7 +149,7 @@ def needs_tn(text: str) -> str:
     return ','.join(flags)
 
 
-def check(text: str, min_words: int, max_words: int) -> Tuple[str, str]:
+def check(text: str, min_words: int) -> Tuple[str, str]:
     """Returns (removal reason or '', text-normalization flags). A sentence gets the first rule it fails."""
     if not text:
         return 'empty', ''
@@ -160,8 +161,7 @@ def check(text: str, min_words: int, max_words: int) -> Tuple[str, str]:
         return 'parentheses', ''
     if not ALLOWED.match(text):
         return 'other_chars', ''
-    n_words = len(TOKEN.findall(text))
-    if n_words < min_words or n_words > max_words:
+    if len(TOKEN.findall(text)) < min_words:
         return 'length', ''
     if not STARTS_WELL.match(text) or not ENDS_WELL.search(text):
         return 'fragment', ''
@@ -181,18 +181,20 @@ def check(text: str, min_words: int, max_words: int) -> Tuple[str, str]:
     return '', needs_tn(text)
 
 
-class GreekCleaner:
-    def __init__(self, normalize_args, min_words: int, max_words: int):
+class GreekCleaner(Step):
+    def __init__(self, normalize_args, min_words: int):
         self.normalizer = Normalizer(normalize_args)
         self.min_words = min_words
-        self.max_words = max_words
+
+    def state(self):
+        return self.normalizer.fingerprint(), self.min_words
 
     def text(self, text: str) -> str:
         return strip_non_speech(self.normalizer.text(text, 'el'))
 
     def __call__(self, df: pd.DataFrame):
         el = [self.text(t) for t in df['el']]
-        results = [check(t, self.min_words, self.max_words) for t in el]
+        results = [check(t, self.min_words) for t in el]
         out = pd.DataFrame({'el': el,
                             'needs_tn': [r[1] for r in results],
                             'corpus': df['corpus'].to_numpy(),
@@ -202,29 +204,28 @@ class GreekCleaner:
 
 
 def clean(conf, corpora: List[str], overwrite: bool = False):
-    step = GreekCleaner(conf.filter_args.normalize, conf.tts_args.min_words, conf.tts_args.max_words)
+    step = GreekCleaner(conf.filter_args.normalize, conf.tts_args.min_words)
     return run_stage(conf, 'tts_clean', 'raw', corpora, lambda corpus, i, src: step, overwrite=overwrite)
 
 
 def hash_shard(path: str) -> np.ndarray:
     texts = read_shard(path, columns=['el'])['el']
-    return np.fromiter((xxhash.xxh64_intdigest(match_key(t)) for t in texts), np.uint64, len(texts))
+    return np.fromiter((xxhash.xxh64_intdigest(match_key(t).encode('utf-8')) for t in texts), np.uint64, len(texts))
 
 
 def dedup(conf, corpora: List[str], overwrite: bool = False):
     # Corpora come in priority order, so the first copy of a sentence decides which corpus it is credited to.
     files = [f for c in corpora for f in paths.shard_files(paths.stage_dir(conf, 'tts_clean', c))]
-    with ProcessPoolExecutor(max_workers=conf.num_workers) as executor:
+    with ProcessPoolExecutor(max_workers=worker_count(conf.num_workers, GB_PER_WORKER)) as executor:
         hashed = list(executor.map(hash_shard, files, chunksize=1))
 
-    reasons = np.full(sum(len(h) for h in hashed), 'duplicate', dtype=object)
-    reasons[first_occurrences(np.concatenate(hashed))] = ''
+    codes = (~first_occurrences(np.concatenate(hashed))).astype(np.uint8)
     ends = np.cumsum([len(h) for h in hashed])
-    shard_reasons = dict(zip(files, np.split(reasons, ends[:-1])))
+    shard_codes = dict(zip(files, np.split(codes, ends[:-1])))
 
-    # Global step: which copy survives depends on every corpus, so it is always recomputed.
+    # Global step: which copy survives depends on every corpus, so the masks are always recomputed.
     return run_stage(conf, 'tts_dedup', 'tts_clean', corpora,
-                     lambda corpus, i, src: MaskFn(shard_reasons[src]), overwrite=True)
+                     lambda corpus, i, src: MaskFn(shard_codes[src], ['', 'duplicate']), overwrite=overwrite)
 
 
 def export(conf, corpora: List[str], overwrite: bool = False):

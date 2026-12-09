@@ -1,22 +1,14 @@
-# OPUS el-en corpora (plan section 2). Pair counts are from the OPUS API on 2026-10-08.
+# Every OPUS el-en corpus (https://opus.nlpl.eu/corpora-search/el&en), with the pair count from the OPUS API.
+# `python constructors/opus.py --audit` compares this file with the live listing and reports any corpus that
+# is new, gone or has a newer version.
 #
-# Order matters: exact dedup keeps the first copy, by tier (A, A-, B, B') and then by the order below,
-# so the human-translated corpora come first within Tier A.
+# Order matters: dedup keeps the first copy, by tier (A, A-, B, B') and then by the order below, so the
+# human-translated corpora come first within Tier A.
 #
-# Fields: version, tier, domain; optional enabled (default True), min_bicleaner (keep only pairs
-# scoring at least this), cap (maximum pairs kept after scoring).
-#
-# Left out on purpose (plan 2.1):
-#   mirrors      MultiHPLT v3 (= HPLT), NLLB v1 (~ CCMatrix), MultiMaCoCu v2 (= MaCoCu), every ELRA-W0xxx
-#                (= its ELRC-NNN twin), unnumbered ELRC sets (EUIPO_2017, EUR_LEX, EU_publications,
-#                wikipedia_health, EC_EUROPA, vaccination), ELRC_2682 (= ELRC-2711-EMEA, 781,987 pairs),
-#                ELRC_2922 (= ELRC-1020-collection_about_Cyp)
-#   broken       ELRC-EMEA (13.7M listed, 14.9M tokens), ELRC-presscorner_covid, ELRC-Press_Releases,
-#                ELRC-EUROPARL_covid, ELRC-antibiotic
-#   not text     XLEnt (entities), LinguaTools-WikiTitles (titles)
-#   UI strings   KDE4, GNOME, translatewiki, tldr-pages
-#   other        bible-uedin (archaic), CCAligned (noisy crawl), Ubuntu (empty), ELRC-416-Swedish_Social_Secur
-#                (listed twice, 30 pairs)
+# Fields: version, tier, domain; optional min_bicleaner (replaces the tier's quality.min_bicleaner), cap
+# (maximum pairs kept, best Bicleaner first), enabled (default True) and note. A corpus with `enabled: False`
+# is not downloaded, and its note says why; the last block of the file lists them. Set `enabled: True` to
+# filter it like the others.
 
 corpora:
   ## Tier A: human-translated or curated (light filter)
@@ -25,6 +17,7 @@ corpora:
   NeuLab-TedTalks:                {version: v1, tier: A, domain: talks}                  #   153,493
   SETIMES:                        {version: v2, tier: A, domain: news}                   #   227,168
   GlobalVoices:                   {version: v2018q4, tier: A, domain: news}              #   120,421
+  ELRA-W0202:                     {version: v1, tier: A, domain: news}                   #    61,967; Global Voices articles
   QED:                            {version: v2.0a, tier: A, domain: lectures}            #   550,438
   Tatoeba:                        {version: v2026-07-08, tier: A, domain: general}       #    27,103
   wikimedia:                      {version: v20260327, tier: A, domain: wikipedia}       #   911,307
@@ -60,6 +53,23 @@ corpora:
   ELRC-1970-governmental_about_M: {version: v1, tier: A, domain: government}             #     1,435
   ELRC_3382:                      {version: v1, tier: A, domain: government}             #     3,818
   ELRC_2923:                      {version: v1, tier: A, domain: government}             #       420
+  ELRC-663-Memorandum_a_ESM:      {version: v1, tier: A, domain: government}             #       434
+  ELRC-646-International_Judici:  {version: v1, tier: A, domain: legal}                  #       289
+  ELRC-3857-State_Budget_Executi: {version: v1, tier: A, domain: government}             #       180
+  ELRC-745-Convention_against_T:  {version: v1, tier: A, domain: legal}                  #       165
+  ELRC-656-Macroeconomic_Develo:  {version: v1, tier: A, domain: government}             #       151
+  ELRC-496-Convention_transfer_:  {version: v1, tier: A, domain: legal}                  #       121
+  ELRA-W0207:                     {version: v1, tier: A, domain: government}             #       101
+  ELRA-W0308:                     {version: v1, tier: A, domain: government}             #        87
+  ELRC-662-Expression_interest:   {version: v1, tier: A, domain: government}             #        85
+  ELRC-648-Letter_rights_person:  {version: v1, tier: A, domain: legal}                  #        65
+  ELRC-658-Methodological_Recon:  {version: v1, tier: A, domain: government}             #        45
+  ELRC-1022-COMPULSORY_EXPROPRIA: {version: v1, tier: A, domain: legal}                  #        38
+  ELRC-3856-PRESS:                {version: v1, tier: A, domain: government}             #        35
+  ELRC-416-Swedish_Social_Secur:  {version: v1, tier: A, domain: government}             #        30
+  ELRC-1021-Commitment_Property_: {version: v1, tier: A, domain: legal}                  #        23
+  ELRC-403-Rights_Arrested:       {version: v1, tier: A, domain: legal}                  #        22
+  ELRA-W0301:                     {version: v1, tier: A, domain: government}             #        16
   ELRC-1175-EUIPO_2017:           {version: v1, tier: A, domain: legal}                  #    20,027
   ELRC-3562-EUR_LEX_covid:        {version: v1, tier: A, domain: legal}                  #    23,024
   ELRC-2872-EU_publications_medi: {version: v1, tier: A, domain: medical}                #    13,092
@@ -69,18 +79,62 @@ corpora:
   ELRC-3603-presscorner_covid:    {version: v1, tier: A, domain: medical}                #     6,635
   ELRC-3290-EUROPARL_covid:       {version: v1, tier: A, domain: medical}                #       692
   ELRC-3199-antibiotic:           {version: v1, tier: A, domain: medical}                #       990
-  # PDF extraction noise: filter harder
-  EUbookshop:                     {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.5}  # 4,022,952
+  # PDF extraction noise: held to the Bicleaner threshold of the crawled tiers
+  EUbookshop:                     {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.7}  # 4,022,952
 
-  ## Tier A-: curated crawl and mined Wikipedia (score-filter)
+  ## Tier A-: curated crawl and mined Wikipedia
   MaCoCu:                         {version: v2, tier: A-, domain: web}                   # 3,583,978
   WikiMatrix:                     {version: v1, tier: A-, domain: wikipedia}             #   620,802
-  Wikipedia:                      {version: v1.0, tier: A-, domain: wikipedia, enabled: False}  # 104,076; not in the plan
+  Wikipedia:                      {version: v1.0, tier: A-, domain: wikipedia}           #   104,076; mined, not in the plan
 
-  ## Tier B: web-mined (score, keep top-K)
+  ## Tier B: web-mined at scale
   ParaCrawl:                      {version: v9, tier: B, domain: web}                    # 21,402,471
   HPLT:                           {version: v3, tier: B, domain: web}                    # 55,649,558
   CCMatrix:                       {version: v1, tier: B, domain: web}                    # 49,262,631
+  CCAligned:                      {version: v1, tier: B, domain: web}                    #  8,878,509; the noisiest crawl, listed last
 
-  ## Tier B': film dialogue, only if conversational text is in scope
+  ## Tier B': film dialogue. Processed only when "B'" is in main_args.tiers.
   OpenSubtitles:                  {version: v2024, tier: "B'", domain: subtitles, min_bicleaner: 0.8, cap: 2000000}  # 76,818,359
+
+  ## Not processed. Mirrors hold the same pairs as a corpus above, so filtering them adds nothing.
+  ## Some OPUS listing rows have shifted columns (ELRC-EMEA shows 13.7M pairs: that is its Greek token count);
+  ## the archives themselves are fine.
+  MultiHPLT:                      {version: v3, tier: B, domain: web, enabled: False, note: 'mirror of HPLT'}                    # 55,649,558
+  NLLB:                           {version: v1, tier: B, domain: web, enabled: False, note: 'mirror of CCMatrix'}                # 49,262,631
+  MultiMaCoCu:                    {version: v2, tier: A-, domain: web, enabled: False, note: 'mirror of MaCoCu'}                 #  3,583,975
+  ELRC-EMEA:                      {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-2711-EMEA'}      #    781,988
+  ELRC_2682:                      {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-2711-EMEA'}      #    781,987
+  ELRC-presscorner_covid:         {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3603-presscorner_covid'}  # 6,635
+  ELRC-Press_Releases:            {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-1787 + ELRC-5160'}     # 6,117
+  ELRC-EUROPARL_covid:            {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3290-EUROPARL_covid'}     #   692
+  ELRC-antibiotic:                {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3199-antibiotic'}         #   990
+  ELRC-EUR_LEX:                   {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-3562-EUR_LEX_covid'}        # 23,024
+  ELRC-EUIPO_2017:                {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-1175-EUIPO_2017'}           # 20,027
+  ELRC-EU_publications:           {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-2872-EU_publications_medi'}  # 13,092
+  ELRC-PIO_Publication:           {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-1067 + ELRC-1065'}     #  3,949
+  ELRC-EC_EUROPA:                 {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3461-EC_EUROPA_covid'}    #  2,234
+  ELRC-wikipedia_health:          {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3058-wikipedia_health'}   #  1,871
+  ELRC_2922:                      {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-3058-wikipedia_health'}   #  1,870
+  ELRC-vaccination:               {version: v1, tier: A, domain: medical, enabled: False, note: 'mirror of ELRC-2735-vaccination'}        #    519
+  ELRA-W0243:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-842-Quarterly_Reports_Pa'}   # 21,247
+  ELRA-W0244:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-843-collection_reports_G'}   # 16,285
+  ELRA-W0203:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-649-Greek_administration'}   # 12,509
+  ELRA-W0272:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-936-Prime_Minister_Helle'}   #  5,322
+  ELRA-W0271:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-932-Hellenic_Foreign_Aff'}   #  3,470
+  ELRA-W0205:                     {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-652-Greek_law'}                   #  1,979
+  ELRA-W0164:                     {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-419-Greek_legislation_An'}        #  1,069
+  ELRA-W0210:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-663-Memorandum_a_ESM'}       #    433
+  ELRA-W0307:                     {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-646-International_Judici'}        #    288
+  ELRA-W0309:                     {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-745-Convention_against_T'}        #    164
+  ELRA-W0196:                     {version: v1, tier: A, domain: legal, enabled: False, note: 'mirror of ELRC-496-Convention_transfer_'}        #    120
+  ELRA-W0209:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-662-Expression_interest'}    #     84
+  ELRA-W0208:                     {version: v1, tier: A, domain: government, enabled: False, note: 'mirror of ELRC-658-Methodological_Recon'}   #     44
+  ## Not processed: not sentence pairs, or text we do not want a translation model to imitate
+  XLEnt:                          {version: v1.2, tier: B, domain: entities, enabled: False, note: 'named-entity pairs, not sentences'}        #  2,949,219
+  LinguaTools-WikiTitles:         {version: v2014, tier: B, domain: titles, enabled: False, note: 'article titles, not sentences'}             #  1,850,804
+  KDE4:                           {version: v2, tier: A, domain: software, enabled: False, note: 'UI strings with markup and placeholders'}    #    144,894
+  GNOME:                          {version: v1, tier: A, domain: software, enabled: False, note: 'UI strings with markup and placeholders'}    #     17,389
+  translatewiki:                  {version: v2026-07-01, tier: A, domain: software, enabled: False, note: 'UI strings with markup and placeholders'}  # 48,958
+  tldr-pages:                     {version: v2026-07-07, tier: A, domain: software, enabled: False, note: 'shell command help'}                #        675
+  bible-uedin:                    {version: v1, tier: A, domain: religion, enabled: False, note: 'archaic register on both sides'}             #     62,195
+  Ubuntu:                         {version: v14.10, tier: A, domain: software, enabled: False, note: 'empty for el-en'}                        #          0

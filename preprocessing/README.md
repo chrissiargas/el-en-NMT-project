@@ -1,16 +1,42 @@
 # preprocessing
 
-Turns the raw OPUS corpora (from `constructors/`) into clean, deduplicated, scored pairs (plan section 3), builds the training sets (section 4), and loads them for training.
+Filters the raw OPUS corpora (from `constructors/`) down to the good pairs: clean, deduplicated, in the right languages and scored for adequacy (plan section 3). It then builds the training sets (section 4) and loads them for training.
 
 ```bash
 python preprocessing/pipeline.py --steps all
 python preprocessing/pipeline.py --steps rules langid --corpora Europarl SETIMES
-python preprocessing/pipeline.py --steps normalize --overwrite
 python preprocessing/report.py table
 python preprocessing/report.py inspect --stage rules --corpus HPLT --reason numbers -n 20
+python preprocessing/report.py bands --corpus QED --column labse --edges 0.5 0.6 0.7 0.8
 ```
 
 Run from the repo root after the three constructors. Every script takes `--exp N` or `--config path`; all thresholds live in `config/my_config.yaml` (see `config/README.md`).
+
+**The filtered corpus is `stages/quality/{corpus}/part-*.parquet`**: every pair that passed all steps, with its scores, corpus and tier.
+
+## The whole run in one command
+
+`run_all.py` runs, each as its own process: `check_env.py` (machine, network, packages, models, disk), `constructors/opus.py`, the eval sets (NTREX, FLORES-200), `pipeline.py --steps all` and `export.py`. A failed phase stops it; running it again resumes. `SPACE.md` is the runbook for the space notebooks.
+
+```bash
+python preprocessing/check_env.py                 # pre-flight only, changes nothing
+python preprocessing/run_all.py --smoke           # 4 small corpora into {dataset_path}-smoke
+python preprocessing/run_all.py                   # everything
+python preprocessing/run_all.py --from pipeline --steps quality sets report   # new thresholds
+python preprocessing/export.py --stages quality score
+```
+
+Each run gets `reports/logs/run-{time}/` with `run.log` (all output; progress bars one line per minute), `status.json` (phases, exit codes, minutes), `provenance.txt` (git commit and changes, package versions, CPUs, memory, `nvidia-smi`) and copies of the config and corpus registry. `reports/logs/LATEST` names the newest one.
+
+`export.py` writes `{root}/export/` for download:
+
+| File | Content |
+| --- | --- |
+| `{pair}-summary.tar.gz` | `reports/` (including the run logs), `eval/`, every stage's `_stats.json` and kept/removed samples, set compositions, OPUS metadata, and two summaries of the scores: `reports/score_distribution.csv` (pairs per 0.01 bin, per corpus and score) and `reports/score_band_samples.parquet` (25 pairs per 0.1 band) |
+| `{stage}/{corpus}.tar` | the shards of one stage and corpus (default stage: `quality`). Rewritten only when the shards change |
+| `SHA256SUMS`, `MANIFEST.md` | checksums; pairs and size per file, and the commands to unpack |
+
+Paths inside the archives start with `{pair}/`, so unpacking into another machine's `dataset_path` rebuilds the layout. `report.py bands` falls back to the two score summaries when the score shards are not there.
 
 ## Steps
 
@@ -18,22 +44,28 @@ Run from the repo root after the three constructors. Every script takes `--exp N
 
 | Step | Module | Plan | What it does | Removal reasons |
 | --- | --- | --- | --- | --- |
-| `holdout` | `holdout.py` | 3.1, 4.4 | Draws the in-domain test sets (`eval/heldout_{corpus}.jsonl`) from the raw corpora, in whole blocks of consecutive lines that never cross an OPUS document. Writes no stage. | none |
-| `normalize` | `normalize.py` | 3.2 | Removes HTML, applies Unicode NFC, drops control and zero-width characters, collapses whitespace. Greek fixes: spacing tonos before capitals, Latin/Greek look-alike letters inside a word, final sigma. Keeps casing and punctuation. | `empty` |
+| `holdout` | `holdout.py` | 3.1, 4.4 | Draws the in-domain test sets (`eval/heldout_{corpus}.jsonl`) from the raw corpora, in whole blocks of consecutive lines that never cross an OPUS document. Only pairs that pass the rule filters and do not repeat an earlier pair are used. Writes no stage. | none |
+| `normalize` | `normalize.py` | 3.2 | Removes HTML and footnote markers (`[12]`, `[citation needed]`), applies Unicode NFC, drops control and zero-width characters, collapses whitespace. Greek fixes: spacing tonos before capitals, Latin/Greek look-alike letters inside a word, math signs used as capitals (`∆` for `Δ`), final sigma. Drops a paragraph number that only one side starts with. Keeps casing and punctuation. | `empty` |
 | `decontaminate` | `decontaminate.py` | 3.1, 4.3 | Removes pairs that match an eval sentence (after normalizing, lowercasing and dropping punctuation) or share a 13-word sequence with one. This also removes the held-out pairs from their own corpus. | `exact_match`, `ngram_overlap` |
-| `dedup` | `dedup.py` | 3.3 | Exact dedup across all corpora, keeping the copy from the highest-priority corpus. Then at most `max_translations` per identical Greek sentence and per identical English sentence. | `duplicate_pair`, `el_over_cap`, `en_over_cap` |
-| `rules` | `rules.py` | 3.4 | Rule filters, applied in the order of the reasons on the right; a pair gets the first rule it fails. Adds `el_words` / `en_words`. | `replacement_char`, `length`, `identical`, `char_ratio`, `no_letters`, `non_alpha`, `script_el`, `script_en`, `repeated_token`, `numbers`, `urls` |
-| `langid` | `lid.py` | 3.5 | Language ID on both sides with fastText (GlotLID by default). Sides shorter than `min_words` are not checked. Adds `lid_el` / `lid_en`. | `lid_el`, `lid_en` |
-| `score` | `scoring.py` | 3.6 | Adds `bicleaner` and `labse` scores, one worker per GPU. Unscored corpora pass through with empty scores. | none |
-| `budget` | `budget.py` | 3.7 | Tier A keeps everything unless the corpus sets `min_bicleaner`. Other tiers keep pairs above the threshold, then the best-scoring ones up to their share of `budget.total`. | `below_bicleaner`, `over_budget` |
-| `sets` | `build_sets.py` | 4 | Builds `sets/bridge`, `sets/sft` and `sets/preference_pool`. | none |
+| `dedup` | `dedup.py` | 3.3 | Dedup across all corpora, keeping the copy from the highest-priority corpus. With `dedup.loose`, pairs that differ only in case or punctuation are duplicates. Then at most `max_translations` per identical Greek sentence and per identical English sentence. | `duplicate_pair`, `el_over_cap`, `en_over_cap` |
+| `rules` | `rules.py` | 3.4 | Rule filters, applied in the order of the reasons on the right; a pair gets the first rule it fails. Adds `el_words` / `en_words`. | `replacement_char`, `mojibake`, `length`, `long_word`, `identical`, `char_ratio`, `no_letters`, `non_alpha`, `script_el`, `script_en`, `unaccented`, `repeated_token`, `numbers`, `urls` |
+| `langid` | `lid.py` | 3.5 | Language ID on both sides with fastText (GlotLID by default). Removes a pair when another language is the top label with probability ≥ `reject_confidence`. Sides shorter than `min_words` are not checked. Adds `lid_el` / `lid_en`. | `lid_el`, `lid_en` |
+| `score` | `scoring.py` | 3.6 | Adds `bicleaner` and `labse` scores to every tier, one worker per GPU. Removes nothing. | none |
+| `quality` | `quality.py` | 3.7 | Keeps a pair when both scores reach the thresholds of its tier. Optional size limits: a per-corpus `cap` and a budget for the non-A tiers (`max_pairs`). | `below_bicleaner`, `below_labse`, `over_cap`, `over_budget` |
+| `sets` | `build_sets.py` | 4 | Builds `sets/bridge`, `sets/sft` and `sets/preference_pool` from the `quality` stage. | none |
 | `report` | `report.py` | 3 | Writes the removal-rate tables to `reports/`. | none |
 
-Notes on the order:
+Notes on the steps:
 
 - **Decontamination runs after normalization.** The plan puts it first, but matching only works on normalized text.
 - **Held-out pairs stay in the corpora until `decontaminate`.** `holdout` only writes the test files; `decontaminate` then removes those sentences, and any copies in other corpora, from training. It refuses to run if any eval file is missing.
-- **Number matching ignores separators.** Greek writes 1.234,5 where English writes 1,234.5.
+- **Footnote markers are stripped.** The two sides of a translated Wikipedia article number their references differently (`[1]` against `[7]`), so the numbers rule removed 20% of wikimedia before this.
+- **One-sided paragraph numbers are dropped.** EU resolutions and conventions often number only one side ("52. σημειώνει ότι" against "Notes that"). The numbers rule removed 23% of one small ELRC corpus for this before the fix.
+- **Number matching ignores separators and accepts number words.** Greek writes 1.234,5 where English writes 1,234.5. A number missing on one side passes when that side spells it: "3" matches "three" and "τρεις", "5ος" matches "fifth". Other mismatches ("50%" against "54 percent") are removed.
+- **`unaccented`** removes Greek typed without accents ("το ονομα μου ειναι"), common in volunteer subtitles and bad as a translation target. It needs at least three words of two or more syllables, and ignores capitals and elided words.
+- **`mojibake`** catches UTF-8 read as Windows-1252 ("donâ€™t") and as Windows-1253 ("Ξ•Ξ»Ξ»Ξ¬Ξ΄Ξ±"). The second kind is made of Greek letters, so the script rule cannot see it.
+- **Language ID asks "is this another language?", not "is this surely English?".** GlotLID has 2,060 labels. A good English sentence with foreign names rarely reaches 0.8, and plain short ones often come out as Scots or Cameroon Pidgin. Requiring 0.8 for English removed 5.8% of wikimedia, almost all of it good text; the current rule removes 0.1%, mostly Ancient Greek and lines in a third language. `lid_el` / `lid_en` are positive when the top label is accepted and negative when it is another language.
+- **Every tier is scored.** The rule filters cannot see a fluent sentence paired with the wrong translation, and the human-translated corpora have those too: on a LaBSE sample, 6.5% of QED and 2.1% of TED2020 scored below 0.6, and nearly all of those pairs are misaligned.
 - **The dedup cap applies to both sides**, because each set serves both directions.
 
 ## Final sets
@@ -47,6 +79,8 @@ All sets store both languages, so one build serves el→en and en→el.
 | `preference_pool` | The next-best SFT candidates, never overlapping `sft`. CPO sources; the candidate translations come later. | none |
 
 Each set folder has `_composition.json`, with the pairs and mean scores per corpus.
+
+Without Bicleaner (`scoring.bicleaner_cmd: null`) the sets rank by LaBSE, skip the Bicleaner conditions, and `is_clean` marks Tier A only.
 
 ## Loading for training
 
@@ -71,14 +105,21 @@ stages/{stage}/{corpus}/part-NNNNN.parquet    kept pairs
 stages/{stage}/{corpus}/_stats.json           rows in and out, removals per reason
 stages/{stage}/{corpus}/_samples_kept.parquet     up to `samples` kept pairs
 stages/{stage}/{corpus}/_samples_removed.parquet  up to `samples` removed pairs per reason
-stages/{stage}/{corpus}/_shards/              per-shard stats and samples (used to resume)
+stages/{stage}/{corpus}/_shards/              per-shard stats, samples and fingerprint (used to resume)
+stages/quality/{corpus}/                      the filtered corpus
 eval/{name}.jsonl                             FLORES, NTREX, held-out sets
 eval/_decontamination_index.pkl
 sets/{bridge,sft,preference_pool}/
 reports/counts.csv, removal_rates.{csv,md}, removal_reasons.csv
 ```
 
-Every row keeps `corpus`, `tier` and `line_id`, so any pair can be traced back to its OPUS archive.
+Every row keeps `corpus`, `tier` and `line_id`, so any pair can be traced back to its OPUS archive. Columns of the `quality` stage: `el`, `en`, `doc_id`, `line_id`, `corpus`, `tier`, `el_words`, `en_words`, `lid_el`, `lid_en`, `labse`, `bicleaner`.
+
+```python
+import pandas as pd
+from preprocessing import paths
+pairs = pd.concat(pd.read_parquet(f) for f in paths.shard_files(paths.stage_dir(conf, 'quality', 'TED2020')))
+```
 
 ## Checking the data
 
@@ -88,22 +129,39 @@ The plan asks you to read samples of kept and removed pairs at every step:
 python preprocessing/report.py table                     # pairs and % removed per step and corpus
 python preprocessing/report.py inspect --stage dedup --corpus HPLT --kind removed -n 20
 python preprocessing/report.py inspect --stage langid --corpus Europarl --kind kept
+python preprocessing/report.py bands --corpus HPLT --column bicleaner --edges 0.5 0.6 0.7 0.8 0.9
 ```
 
 `reports/removal_rates.md` is the removal-rate table for the report.
 
+`bands` reads the `score` stage and prints, for each band of a score, the share of the corpus in it and a few random pairs. Use it to set `filter_args.quality`: raise a threshold until the band just below it reads as mostly bad pairs. The thresholds in the config are starting values and have not been tuned on the web-mined tiers.
+
 ## Resuming and re-running
 
-- **Per-shard steps** (`normalize`, `decontaminate`, `rules`, `langid`, `score`) skip a shard when its output is newer than its input. Use `--overwrite` after changing a threshold; an upstream re-run makes downstream shards out of date automatically.
-- **Global steps** (`dedup`, `budget`, `sets`) depend on all corpora at once, so they always recompute. Run them on the full corpus selection: with `--corpora`, they only see the corpora you list.
-- **Decontamination** does not notice a new or changed eval file. Re-run it with `--overwrite`.
+Every output shard records a fingerprint: a hash of the step (its class, its `version` and its settings) and of the fingerprint of its input shard. A shard is skipped when that hash is unchanged.
+
+- **A changed threshold or eval set re-runs what it affects**, and the stages after it. `--overwrite` is only needed to force a re-run.
+- **A changed step re-runs only if you bump its `version`** (a class attribute of the step). Do this whenever you change what a step writes.
+- **Global steps** (`dedup`, `quality`, `sets`) look at all corpora at once, so they recompute their decisions on every run, but rewrite only the shards whose decisions changed. Running `--steps all` again therefore does not redo the GPU scoring. Run them on the full corpus selection: with `--corpora`, they only see the corpora you list.
+- **Settings that do not change the output are not in the fingerprint**: the number of workers, the LaBSE batch size, the Bicleaner command.
 
 ## Writing a new step
 
-A step is a picklable callable `fn(df) -> (df, reasons)`:
+A step subclasses `shards.Step` and is picklable:
 
-- `df` is one shard as a pandas DataFrame. The step may add columns.
-- `reasons` has one string per row: `''` keeps the row, anything else removes it and becomes the reason label.
+```python
+class MyFilter(Step):
+    version = 1                      # bump when the code changes what the step writes
+
+    def __init__(self, args):
+        self.a = args
+
+    def state(self):                 # the settings that change the output
+        return repr(self.a)
+
+    def __call__(self, df):          # one shard as a pandas DataFrame; may add columns
+        return df, reasons           # one string per row: '' keeps the row, anything else is the removal reason
+```
 
 Pass it to `shards.run_stage(conf, stage, src_stage, corpora, make_fn)`, which runs it over every shard in parallel and writes the stats and samples. Add the stage name to `paths.STAGES` and the step to `pipeline.STEPS`.
 
@@ -132,8 +190,11 @@ The CSV columns are `line_id` and `el` (plus `needs_tn` in `needs_tn.csv`). The 
 
 ## Requirements and pitfalls
 
-- **Hugging Face imports.** Call `set_environment` before importing Hugging Face libraries. The modules here import them inside functions for that reason.
-- **Language ID.** It needs `fasttext-wheel`, which needs numpy < 2. In a local test, `lid176` at confidence 0.8 rejected about 3% of clean English; GlotLID kept most of those.
-- **Bicleaner-AI.** It needs TensorFlow, so install it in a separate environment and set `scoring.bicleaner_cmd`, for example `conda run -n bicleaner bicleaner-ai-classify`. The en-el model reads English in column 1 and Greek in column 2. The real Bicleaner hasn't been tested with this code yet; only a stub with the same command-line shape has.
-- **Memory.** `dedup` holds three 64-bit hashes per pair, about 3.6 GB for 150M pairs.
+- **Hugging Face imports.** Call `set_environment` before importing Hugging Face libraries. The modules here import them inside functions for that reason. `set_environment` keeps the login token of `huggingface-cli login` visible after it moves `HF_HOME`.
+- **Offline machines.** With `HF_HUB_OFFLINE=1` the models must already be in `{hf_cache}/hub`: `models--cis-lmu--glotlid`, `models--sentence-transformers--LaBSE` and the Bicleaner model. Copy those folders from a machine that has run the steps. `check_env.py` loads each one offline and runs it on a sentence pair.
+- **Two machines, same output.** Python 3.10 with numpy 1 and xxhash 3 (local) and Python 3.12 with numpy 2, pandas 2.3 and xxhash 4 (`requirements-space.txt`) give identical shards from normalize to langid. xxhash 4 hashes only bytes, so the code encodes text before hashing.
+- **Language ID.** It needs `fasttext-wheel`. The code only calls `predict` on lists, which works with numpy 1 and 2 (tested with Python 3.12 and numpy 2.5); fastText's single-string `predict` fails under numpy 2.
+- **Bicleaner-AI.** It needs TensorFlow, so install it in a separate environment and set `scoring.bicleaner_cmd`, for example `conda run -n bicleaner bicleaner-ai-classify`. The en-el model reads English in column 1 and Greek in column 2. The command line matches the Bicleaner-AI README, but the real tool hasn't been run with this code yet; only a stub with the same command-line shape has. If TensorFlow cannot use the GPUs of a machine, set `bicleaner_cmd: null`: the pipeline then scores and cuts on LaBSE alone.
+- **Memory.** `dedup` holds 25 bytes per pair and needs about 65 per pair while sorting: about 10 GB for the 156M pairs of tiers A, A- and B.
 - **Module names.** Don't name a module here after a standard-library module (`io.py`, for example). Running `python preprocessing/x.py` puts this folder first on the import path, so it would shadow the real one.
+

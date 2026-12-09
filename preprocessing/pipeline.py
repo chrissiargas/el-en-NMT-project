@@ -5,9 +5,9 @@
     python preprocessing/pipeline.py --steps rules langid --corpora Europarl SETIMES
     python preprocessing/pipeline.py --steps normalize --overwrite
 
-Per-shard steps resume: finished shards are skipped unless --overwrite is given or their input changed.
-dedup, budget and sets are global and always recomputed over the selected corpora, so run them on the
-full corpus selection.
+Every step resumes: a finished shard is skipped unless its input, the settings of its step or the step's
+`version` changed, or --overwrite is given. dedup, quality and sets are global: they look at all the selected
+corpora at once, so run them on the full corpus selection.
 """
 import sys
 import os
@@ -19,7 +19,7 @@ import time
 
 from config.parser import Parser
 from nmt_utils.environment import set_environment
-from preprocessing import budget, build_sets, decontaminate, dedup, holdout, lid, normalize, report, rules, scoring
+from preprocessing import build_sets, decontaminate, dedup, holdout, lid, normalize, quality, report, rules, scoring
 
 STEPS = {
     'holdout': holdout.run,              # 1   in-domain held-out test sets
@@ -29,11 +29,11 @@ STEPS = {
     'rules': rules.run,                  # 4
     'langid': lid.run,                   # 5
     'score': scoring.run,                # 6   GPUs
-    'budget': budget.run,                # 7   global
+    'quality': quality.run,              # 7   global: score thresholds, optional budget
     'sets': build_sets.run,              # section 4, global
     'report': lambda conf, corpora, overwrite: report.table(conf, corpora),
 }
-GLOBAL = {'dedup', 'budget', 'sets'}
+GLOBAL = {'dedup', 'quality', 'sets'}
 
 
 if __name__ == '__main__':

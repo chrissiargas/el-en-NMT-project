@@ -1,0 +1,20 @@
+# Python packages for the data run on the space notebooks (SPACE.md): a uv venv with Python 3.12.
+# torch, numpy, transformers, tokenizers, huggingface-hub and datasets are the versions of the hung-asr-aws venv
+# there, so they come from the shared uv cache (torch 2.14.0 is the CUDA 13 build for the B300s). The rest are
+# the versions this pipeline was tested with locally.
+torch==2.14.0
+numpy==2.3.5
+transformers==4.53.3
+tokenizers==0.21.4
+huggingface-hub==0.36.0
+datasets==3.6.0               # only for loading the sets in training (preprocessing/prepare.py)
+sentence-transformers==5.1.2  # LaBSE
+fasttext-wheel==0.9.2         # GlotLID; lid.py only calls predict on lists, which works with numpy 2
+pandas==2.3.3
+pyarrow==22.0.0
+xxhash
+pyyaml
+requests
+tqdm
+tabulate                      # report.py writes Markdown tables
+pytest

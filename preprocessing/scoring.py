@@ -1,11 +1,14 @@
 """Step 6: adequacy scores as columns, `bicleaner` and `labse`; no rows are removed here.
 
-Scored corpora: tiers in `scoring.tiers`, any corpus with `min_bicleaner` (EUbookshop), and the SFT corpora,
-whose selection ranks by these scores. Other corpora pass through with NaN scores. One worker per GPU.
+Every tier is scored by default: the rule filters cannot see a fluent sentence paired with the wrong
+translation, and the human-translated corpora have those too (a few percent of QED and TED2020). A tier left
+out of `scoring.tiers` passes through with NaN scores, unless a corpus sets `min_bicleaner` or is one of the
+SFT corpora. One worker per GPU.
 
 Bicleaner-AI needs TensorFlow, so it runs as a subprocess and may live in another env
 (`bicleaner_cmd: 'conda run -n bicleaner bicleaner-ai-classify'`). The en-el model takes English in the
-first column and Greek in the second.
+first column and Greek in the second. With `bicleaner_cmd: null` only LaBSE runs and `bicleaner` stays NaN,
+for machines where TensorFlow cannot use the GPUs; the quality step then cuts on LaBSE alone.
 """
 import multiprocessing as mp
 import os
@@ -17,7 +20,8 @@ from typing import Dict, List
 import numpy as np
 import pandas as pd
 
-from preprocessing.shards import keep_all
+from nmt_utils.environment import gpu_devices
+from preprocessing.shards import Step, keep_all, run_stage
 
 _MODEL_CACHE: Dict[str, object] = {}
 
@@ -32,13 +36,16 @@ def scored_corpora(conf, corpora: List[str]) -> List[str]:
             or conf.registry[c].min_bicleaner is not None or c in sft]
 
 
-def labse(en: List[str], el: List[str], model_name: str, batch_size: int) -> np.ndarray:
+def labse(en: List[str], el: List[str], model_name: str, batch_size: int, fp16: bool = True) -> np.ndarray:
     if model_name not in _MODEL_CACHE:
         from sentence_transformers import SentenceTransformer
-        _MODEL_CACHE[model_name] = SentenceTransformer(model_name, device='cuda')
+        model = SentenceTransformer(model_name, device='cuda')
+        _MODEL_CACHE[model_name] = model.half() if fp16 else model  # half precision: about twice as fast
     model = _MODEL_CACHE[model_name]
     kwargs = dict(batch_size=batch_size, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False)
-    return (model.encode(en, **kwargs) * model.encode(el, **kwargs)).sum(axis=1).astype(np.float32)
+    en_vectors = model.encode(en, **kwargs).astype(np.float32)
+    el_vectors = model.encode(el, **kwargs).astype(np.float32)
+    return (en_vectors * el_vectors).sum(axis=1)
 
 
 def bicleaner(en: List[str], el: List[str], args) -> np.ndarray:
@@ -59,10 +66,14 @@ def bicleaner(en: List[str], el: List[str], args) -> np.ndarray:
     return scores
 
 
-class Scorer:
+class Scorer(Step):
     def __init__(self, args, active: bool):
         self.a = args
         self.active = active
+
+    def state(self):
+        # Only what changes the scores: a new batch size or Bicleaner env must not throw away GPU hours.
+        return self.active, bool(self.a.bicleaner_cmd), self.a.bicleaner_model, self.a.labse_model, self.a.labse_fp16
 
     def __call__(self, df: pd.DataFrame):
         df = df.copy()
@@ -72,31 +83,36 @@ class Scorer:
             return df, keep_all(len(df))
 
         en, el = df['en'].tolist(), df['el'].tolist()
-        df['labse'] = labse(en, el, self.a.labse_model, self.a.labse_batch_size)
+        df['labse'] = labse(en, el, self.a.labse_model, self.a.labse_batch_size, self.a.labse_fp16)
 
-        import torch
-        torch.cuda.empty_cache()  # leave the GPU memory to TensorFlow
-        df['bicleaner'] = bicleaner(en, el, self.a)
+        if self.a.bicleaner_cmd:
+            import torch
+            torch.cuda.empty_cache()  # leave the GPU memory to TensorFlow
+            df['bicleaner'] = bicleaner(en, el, self.a)
+        else:
+            df['bicleaner'] = np.full(len(df), np.nan, dtype=np.float32)
         return df, keep_all(len(df))
 
 
 def run(conf, corpora, overwrite: bool = False):
-    from preprocessing.shards import run_stage
-
     args = conf.filter_args.scoring
     active = scored_corpora(conf, corpora)
     passive = [c for c in corpora if c not in active]
-    print(f'[score] scoring {active}; passing through {passive}')
+    print(f'[score] scoring {active}; passing through {passive}'
+          + ('' if args.bicleaner_cmd else '; Bicleaner is off (bicleaner_cmd: null), LaBSE only'))
 
     stats = run_stage(conf, 'score', 'langid', passive, lambda corpus, i, src: Scorer(args, False),
                       overwrite=overwrite)
 
+    gpus = gpu_devices(conf)
+    assert gpus or not active, 'the score step needs a GPU: nvidia-smi lists none (or CUDA_VISIBLE_DEVICES hides them)'
+    print(f'[score] one worker per GPU: {gpus}')
     context = mp.get_context('spawn')  # CUDA cannot be re-initialised in forked workers
     queue = context.Queue()
-    for gpu in conf.gpus:
+    for gpu in gpus:
         queue.put(gpu)
 
     stats.update(run_stage(conf, 'score', 'langid', active, lambda corpus, i, src: Scorer(args, True),
-                           overwrite=overwrite, num_workers=len(conf.gpus),
+                           overwrite=overwrite, num_workers=len(gpus),
                            mp_context=context, initializer=init_gpu, initargs=(queue,)))
     return stats

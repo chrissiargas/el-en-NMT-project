@@ -1,4 +1,4 @@
-"""Plan section 4: build the Bridge set, the SFT set and the CPO source pool from the budget stage.
+"""Plan section 4: build the Bridge set, the SFT set and the CPO source pool from the quality stage.
 
 Every set stores both languages, so one build serves el->en and en->el; preprocessing/prepare.py picks
 the direction. Selection runs on the small numeric columns first and reads the text of chosen rows only.
@@ -9,9 +9,12 @@ the direction. Selection runs on the small numeric columns first and reads the t
 - sft: the human-translated `sft.corpora` plus the top `web_top_fraction` of each A-/B corpus, within the
   length window, where Bicleaner and LaBSE both pass; best Bicleaner first.
 - preference_pool: the next-best SFT candidates, disjoint from sft, as CPO sources.
+
+Without Bicleaner (`scoring.bicleaner_cmd: null`) LaBSE takes its place for ranking, the Bicleaner conditions
+are skipped and `is_clean` marks Tier A only.
 """
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -25,10 +28,10 @@ META = ['corpus', 'tier', 'bicleaner', 'labse', 'el_words', 'en_words']
 
 def load_meta(conf, corpus: str) -> pd.DataFrame:
     frames = []
-    for f in paths.shard_files(paths.stage_dir(conf, 'budget', corpus)):
+    for f in paths.shard_files(paths.stage_dir(conf, 'quality', corpus)):
         m = read_shard(f, META)
         frames.append(m.assign(shard=f, row=np.arange(len(m))))
-    assert frames, f'No budget-stage shards for {corpus}'
+    assert frames, f'No quality-stage shards for {corpus}'
     return pd.concat(frames, ignore_index=True)
 
 
@@ -43,13 +46,21 @@ def gather(selected: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def take(pools: Dict[str, pd.DataFrame], total: int, temperature: float, by_score: bool, seed: int) -> pd.DataFrame:
+def rank_column(conf) -> str:
+    return 'bicleaner' if conf.filter_args.scoring.bicleaner_cmd else 'labse'
+
+
+def take(pools: Dict[str, pd.DataFrame], total: int, temperature: float, by_score: Optional[str],
+         seed: int) -> pd.DataFrame:
+    """Spread `total` over the corpora; within one, the best rows by the `by_score` column, or random rows."""
     quotas = allocate({c: len(p) for c, p in pools.items()}, total, temperature)
     picked = []
     for corpus, quota in quotas.items():
         pool = pools[corpus]
+        if not quota:
+            continue
         if by_score:
-            picked.append(pool.sort_values('bicleaner', ascending=False, kind='stable').head(quota))
+            picked.append(pool.sort_values(by_score, ascending=False, kind='stable').head(quota))
         else:
             picked.append(pool.sample(n=quota, random_state=seed))
     return pd.concat(picked) if picked else pd.DataFrame(columns=META + ['shard', 'row'])
@@ -71,37 +82,43 @@ def build_bridge(conf, meta: Dict[str, pd.DataFrame]):
     b, T = conf.set_args.bridge, conf.set_args.temperature
     target_a = int(b.size * b.tier_a_share)
 
-    tier_a = take({c: m for c, m in meta.items() if conf.registry[c].tier == 'A'}, target_a, T, False, conf.seed)
-    web = take({c: m for c, m in meta.items() if conf.registry[c].tier != 'A'}, b.size - target_a, T, True, conf.seed)
+    rank = rank_column(conf)
+    tier_a = take({c: m for c, m in meta.items() if conf.registry[c].tier == 'A'}, target_a, T, None, conf.seed)
+    web = take({c: m for c, m in meta.items() if conf.registry[c].tier != 'A'}, b.size - target_a, T, rank, conf.seed)
 
-    selected = pd.concat([tier_a, web])
-    selected['is_clean'] = (selected['tier'] == 'A') | (selected['bicleaner'] >= b.clean_bicleaner)
+    selected = pd.concat([part for part in (tier_a, web) if len(part)] or [tier_a])
+    selected['is_clean'] = selected['tier'] == 'A'
+    if rank == 'bicleaner':
+        selected['is_clean'] |= selected['bicleaner'] >= b.clean_bicleaner
     save(conf, 'bridge', selected)
 
 
 def build_sft(conf, meta: Dict[str, pd.DataFrame]):
     s, T = conf.set_args.sft, conf.set_args.temperature
+    rank = rank_column(conf)
 
     pools = {}
     for corpus, m in meta.items():
         tier = conf.registry[corpus].tier
         if corpus not in s.corpora and tier not in ('A-', 'B'):
             continue
-        if m['bicleaner'].isna().all():
-            print(f'[sets] WARNING: {corpus} has no scores and cannot enter the SFT set; check scoring')
+        if m[rank].isna().all():
+            print(f'[sets] WARNING: {corpus} has no {rank} scores and cannot enter the SFT set; check scoring')
             continue
 
         ok = m['el_words'].between(s.min_words, s.max_words) & m['en_words'].between(s.min_words, s.max_words) & \
-             (m['bicleaner'] >= s.min_bicleaner) & (m['labse'] >= s.min_labse)
+             (m['labse'] >= s.min_labse)
+        if rank == 'bicleaner':
+            ok &= m['bicleaner'] >= s.min_bicleaner
         if corpus not in s.corpora:
-            ok &= m['bicleaner'] >= m['bicleaner'].quantile(1 - s.web_top_fraction)
+            ok &= m[rank] >= m[rank].quantile(1 - s.web_top_fraction)
         pools[corpus] = m[ok]
 
-    sft = take(pools, s.size, T, True, conf.seed)
+    sft = take(pools, s.size, T, rank, conf.seed)
     save(conf, 'sft', sft)
 
     rest = {c: p.drop(index=sft.index[sft['corpus'] == c]) for c, p in pools.items()}
-    save(conf, 'preference_pool', take(rest, conf.set_args.preference_size, T, True, conf.seed))
+    save(conf, 'preference_pool', take(rest, conf.set_args.preference_size, T, rank, conf.seed))
 
 
 def run(conf, corpora: List[str], overwrite: bool = False):

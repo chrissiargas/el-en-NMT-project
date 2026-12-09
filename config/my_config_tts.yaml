@@ -1,15 +1,17 @@
+## The local workstation: the TTS pipeline, and the NMT data copied back from space (SPACE.md, "Use the results
+## locally"). Same settings as config/my_config.yaml except data_args and the results/checkpoint paths.
 data_args:
   tmpdir: "tmp"
   hf_cache: "/data-sinno/c.siargkas/datasets/el-en-nmt/huggingface"
   dataset_path: "/data-sinno/c.siargkas/datasets/el-en-nmt"
   pair: 'el-en'                    # OPUS pair code; all data lives under {dataset_path}/{pair}
   num_workers: 10                  # CPU processes for the per-shard steps
-  gpus: [0, 1, 2, 3]               # one scoring worker per device
+  gpus: null                       # one scoring worker per device; null: every visible GPU, [0]: the first one
   shard_size: 500000               # rows per parquet shard
   seed: 42
 
 main_args:
-  tiers: ['A', 'A-', 'B']          # add "B'" (OpenSubtitles) only if conversational text is in scope
+  tiers: ['A', 'A-', 'B', "B'"]    # every enabled OPUS corpus; "B'" is OpenSubtitles
   eval_sets: ['flores_dev', 'flores_devtest', 'ntrex']
   results_path: "/data-sinno/c.siargkas/datasets/el-en-nmt/results"
   checkpoint_path: "/data-sinno/c.siargkas/datasets/el-en-nmt/checkpoints"
@@ -26,44 +28,52 @@ filter_args:
     fix_spacing_tonos: True        # "΄Αρθρο" -> "Άρθρο"
     fix_homoglyphs: True           # Latin letters inside Greek words and vice versa
     fix_final_sigma: True
+    strip_citations: True          # footnote markers such as "[12]" and "[citation needed]"
+    fix_enumerators: True          # drop a paragraph number that only one side starts with ("52. σημειώνει" / "Notes")
   ## Step 1b: remove eval sentences from training (needs normalized text, so it runs after step 2)
   decontaminate:
     ngram: 13
     min_words: 4                   # eval sentences shorter than this are not exact-matched
   ## Step 3
   dedup:
+    loose: True                    # pairs that differ only in case or punctuation are duplicates
     max_translations: 3            # per identical el sentence and per identical en sentence
   ## Step 4
   rules:
     min_words: 1
     max_words: 150
+    max_word_chars: 40             # longer "words" are glued text or keyboard noise
     min_char_ratio: 0.5            # len(el) / len(en)
     max_char_ratio: 2.0
     min_greek: 0.7                 # share of letters that are Greek on the el side
     min_latin: 0.9                 # share of letters that are Latin on the en side
+    min_accented: 0.5              # share of the Greek words needing an accent that have one ("το ονομα μου" fails)
     max_non_alpha: 0.3
     max_repeat: 5                  # same token this many times in a row
-    match_numbers: True
+    match_numbers: True            # a number may be a word on the other side: "3" = "three" = "τρεις"
     match_urls: True
   ## Step 5
   langid:
     model: 'glotlid'               # glotlid | openlid | lid176
-    min_confidence: 0.8
+    reject_confidence: 0.8         # removed when ANOTHER language is the top label with at least this probability
     min_words: 4                   # shorter sides are left to the script-ratio rule
     num_workers: 8                 # each worker holds its own copy of the model
   ## Step 6
   scoring:
-    tiers: ['A-', 'B', "B'"]       # also scored: corpora with min_bicleaner, and set_args.sft.corpora
+    tiers: ['A', 'A-', 'B', "B'"]  # also scored: corpora with min_bicleaner, and set_args.sft.corpora
     bicleaner_model: 'bitextor/bicleaner-ai-full-en-el'
-    bicleaner_cmd: 'bicleaner-ai-classify'   # e.g. 'conda run -n bicleaner bicleaner-ai-classify'
-    bicleaner_args: ['--scol', '1', '--tcol', '2', '--disable_hardrules']
+    bicleaner_cmd: null            # null: LaBSE only. With Bicleaner-AI installed: 'conda run -n bicleaner bicleaner-ai-classify'
+    bicleaner_args: ['--scol', '1', '--tcol', '2', '--disable_hardrules', '--batch_size', '128']
     labse_model: 'sentence-transformers/LaBSE'
     labse_batch_size: 512
-  ## Step 7: Tier A keeps everything (unless the corpus sets min_bicleaner); other tiers are cut to the budget
-  budget:
-    min_bicleaner: 0.7
-    total: 20000000                # rows kept across all non-A corpora
-    temperature: 1.2               # spreads the budget so no single crawl dominates
+    labse_fp16: True               # half precision, about twice as fast
+  ## Step 7: quality cut. A pair is kept when both scores reach the thresholds of its tier (null skips a check).
+  ## These are starting values: tune them with `python preprocessing/report.py bands`.
+  quality:
+    min_bicleaner: {'A': 0.5, 'A-': 0.7, 'B': 0.7, "B'": 0.7}
+    min_labse: {'A': 0.6, 'A-': 0.7, 'B': 0.7, "B'": 0.7}
+    max_pairs: null                # optional budget for the non-A tiers together, best Bicleaner first
+    temperature: 1.2               # spreads that budget so no single crawl dominates
 
 set_args:
   temperature: 1.2
@@ -91,5 +101,4 @@ train_args:
 
 tts_args:
   corpora: ['TED2020', 'SETIMES', 'QED', 'wikimedia', 'WikiMatrix']
-  min_words: 5                     # about 2-10 seconds of speech
-  max_words: 25
+  min_words: 5                     # no upper limit, so long sentences are kept

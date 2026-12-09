@@ -38,7 +38,7 @@ To add an option, add it to `parser.py` (the key list of its section) **and** to
 
 ## Paths
 
-Relative paths are joined under your home directory, and absolute paths are kept as they are. This applies to `tmpdir`, `hf_cache`, `dataset_path`, `results_path` and `checkpoint_path`. The defaults point to the remote GPU box (`/home/jovyan/asr-shared/csiargka/cache/...`).
+Relative paths are joined under your home directory, and absolute paths are kept as they are. This applies to `tmpdir`, `hf_cache`, `dataset_path`, `results_path` and `checkpoint_path`. `my_config.yaml` points to the space notebooks (`/data/sdp-asr-segr/common/csiargka/...`, see `SPACE.md`). `my_config_tts.yaml` has the same settings with local paths: use it for the TTS pipeline and for the results copied back from space.
 
 All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describes the layout.
 
@@ -50,8 +50,8 @@ All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describe
 | --- | --- |
 | `tmpdir`, `hf_cache`, `dataset_path` | Temporary files, Hugging Face cache, data root |
 | `pair` | OPUS pair code (`el-en`); also the name of the data folder |
-| `num_workers` | CPU processes for the per-shard pipeline steps |
-| `gpus` | Devices for the scoring step, one worker each |
+| `num_workers` | CPU processes for the per-shard pipeline steps. `null`: one per CPU, limited to 1.5 GB of memory each (cgroup limits included) |
+| `gpus` | Devices for the scoring step, one worker each. `null`: every visible GPU (`CUDA_VISIBLE_DEVICES`, else `nvidia-smi -L`); a list picks visible devices by index |
 | `shard_size` | Rows per parquet shard |
 | `seed` | Seed for every random choice: held-out units, samples, set selection, shuffling |
 
@@ -59,7 +59,7 @@ All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describe
 
 | Key | Meaning |
 | --- | --- |
-| `tiers` | Tiers of `corpora.yaml` to process. `B'` (OpenSubtitles) is left out by default. |
+| `tiers` | Tiers of `corpora.yaml` to process. Both configs take all four; drop `B'` to leave out OpenSubtitles (77M pairs). |
 | `eval_sets` | Eval files (`eval/{name}.jsonl`) removed from training by `decontaminate`. The held-out sets are added automatically. |
 | `results_path`, `checkpoint_path` | Not used yet; reserved for training and evaluation |
 
@@ -70,19 +70,19 @@ All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describe
 | Subsection | Step | Keys |
 | --- | --- | --- |
 | `holdout` | 1. In-domain test sets | `corpora` to hold out from, `size` pairs each, `block_size` consecutive lines per held-out unit (a unit never crosses an OPUS document) |
-| `normalize` | 2. Normalization | Greek-specific fixes that can be switched off: `fix_spacing_tonos`, `fix_homoglyphs`, `fix_final_sigma`. NFC, HTML, control-character and whitespace cleanup always run. |
+| `normalize` | 2. Normalization | Fixes that can be switched off: `fix_spacing_tonos`, `fix_homoglyphs`, `fix_final_sigma`, `strip_citations` (footnote markers such as `[12]`) and `fix_enumerators` (a paragraph number that only one side starts with). NFC, HTML, control-character and whitespace cleanup always run. |
 | `decontaminate` | 1b. Remove eval overlap | `ngram` size for overlap matching; `min_words` below which eval sentences are not exact-matched |
-| `dedup` | 3. Deduplication | `max_translations` per identical Greek sentence and per identical English sentence |
-| `rules` | 4. Rule filters | Word-count range, character-length ratio (el/en), minimum Greek/Latin letter share, `max_non_alpha` share, `max_repeat` for repeated tokens, and whether numbers and URLs must match |
-| `langid` | 5. Language ID | `model` (`glotlid`, `openlid` or `lid176`), `min_confidence`, `min_words` below which a side is not checked, `num_workers` (each holds a copy of the model) |
-| `scoring` | 6. Adequacy scores | `tiers` to score; Bicleaner model, command and arguments; LaBSE model and batch size |
-| `budget` | 7. Budget cut | `min_bicleaner` for non-A tiers, `total` pairs kept across them, `temperature` for spreading that total over corpora |
+| `dedup` | 3. Deduplication | `loose`: pairs that differ only in case or punctuation are duplicates; `max_translations` per identical Greek sentence and per identical English sentence |
+| `rules` | 4. Rule filters | Word-count range, `max_word_chars`, character-length ratio (el/en), minimum Greek/Latin letter share, `min_accented` (share of the Greek words needing an accent that have one), `max_non_alpha` share, `max_repeat` for repeated tokens, and whether numbers and URLs must match |
+| `langid` | 5. Language ID | `model` (`glotlid`, `openlid` or `lid176`); `reject_confidence`: a pair is removed when another language is the top label with at least this probability; `min_words` below which a side is not checked; `num_workers` (each holds a copy of the model; `null`: one per 3 GB of memory, at most one per CPU) |
+| `scoring` | 6. Adequacy scores | `tiers` to score (all four by default); Bicleaner model, command and arguments; LaBSE model, batch size and `labse_fp16` |
+| `quality` | 7. Quality cut | `min_bicleaner` and `min_labse`: one value per tier, `null` to skip a check; `max_pairs`: optional budget for the non-A tiers together; `temperature` for spreading that budget over corpora |
 
-The thresholds are the plan's starting values; tune them by reading the samples (`python preprocessing/report.py inspect`).
+The thresholds are starting values. Tune the rule thresholds by reading the samples (`python preprocessing/report.py inspect`) and the quality thresholds by reading the score bands (`python preprocessing/report.py bands`).
 
-Besides the tiers in `scoring.tiers`, the scoring step also scores any corpus with `min_bicleaner` and every corpus in `set_args.sft.corpora`, because the SFT selection ranks by those scores.
+A pair survives the quality cut when both scores reach the thresholds of its tier. A corpus can replace its tier's Bicleaner threshold with `min_bicleaner` in `corpora.yaml`.
 
-`bicleaner_cmd` can point to another environment, for example `conda run -n bicleaner bicleaner-ai-classify`, since Bicleaner-AI needs TensorFlow.
+`bicleaner_cmd` can point to another environment, for example `conda run -n bicleaner bicleaner-ai-classify`, since Bicleaner-AI needs TensorFlow. It is `null` in both configs: scoring uses LaBSE only and the quality cut skips the Bicleaner thresholds.
 
 ### `set_args`: final data sets (plan section 4)
 
@@ -112,7 +112,7 @@ Besides the tiers in `scoring.tiers`, the scoring step also scores any corpus wi
 | Key | Meaning |
 | --- | --- |
 | `corpora` | OPUS corpora to take Greek sentences from |
-| `min_words`, `max_words` | Length window, counting words and numbers |
+| `min_words` | Shortest sentence to keep, counting words and numbers. There is no upper limit. |
 
 `my_config_tts.yaml` is the same config with its own data folder; pass it with `--config`. See "Greek text for TTS" in `preprocessing/README.md`.
 
@@ -130,11 +130,17 @@ EUbookshop: {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.5}
 | `tier` | yes | `A` (curated or human-translated), `A-` (curated crawl, mined Wikipedia), `B` (web-mined), `B'` (subtitles) |
 | `domain` | yes | Label for reports and set composition |
 | `enabled` | no, default `True` | `False` keeps the entry but skips the corpus |
-| `min_bicleaner` | no | Keep only pairs scoring at least this; also applies to Tier A |
-| `cap` | no | Maximum pairs kept after the budget cut |
+| `note` | when disabled | Why the corpus is skipped |
+| `min_bicleaner` | no | Replaces the tier's `quality.min_bicleaner` for this corpus |
+| `cap` | no | Maximum pairs kept by the quality cut, best Bicleaner first |
 
 **Order matters.** When the same pair appears in several corpora, dedup keeps the copy from the corpus listed first: by tier (A, A-, B, B'), then by position in the file. Human-translated corpora are therefore listed first.
 
-The comment block at the top of the file lists every OPUS el-en corpus left out on purpose (mirrors, broken metadata, non-sentence data, UI strings), with the reason. The pair count after each entry comes from the OPUS API on 2026-10-08.
+The file lists all 113 corpora OPUS has for el-en. 75 are enabled (233M pairs; 74 and 156M without OpenSubtitles, tier `B'`). The other 38 have `enabled: False` and a note:
 
-Four small Tier A corpora are not in the plan (EUconst, SPC, TildeMODEL, ECDC; about 26K pairs). `Wikipedia v1.0` is listed but disabled.
+- **30 mirrors** of an enabled corpus (MultiHPLT, NLLB, MultiMaCoCu, each ELRA-W0xxx with an ELRC twin, the unnumbered ELRC sets). Filtering them would add nothing, since dedup removes the copies.
+- **8 that are not sentence pairs or not text to imitate**: XLEnt, LinguaTools-WikiTitles, KDE4, GNOME, translatewiki, tldr-pages, bible-uedin, Ubuntu (empty). Set `enabled: True` to filter one like the others.
+
+Some OPUS listing rows have shifted columns (ELRC-EMEA shows 13.7M pairs, which is its Greek token count). Those archives are fine; they are mirrors of numbered sets.
+
+`python constructors/opus.py --audit` compares the file with the live OPUS listing and exits with an error when a corpus is new, gone or has a newer version. The pair count after each entry comes from the OPUS API on 2026-12-09.

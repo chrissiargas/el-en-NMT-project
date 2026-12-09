@@ -3,13 +3,20 @@
 NFC already maps the Greek question mark (U+037E) to ';', oxia to tonos, and letter + combining acute to
 the precomposed letter. The Greek-specific fixes below cover what NFC leaves alone.
 """
+import sys
+import os
+from os.path import dirname
+sys.path.insert(0, dirname(dirname(os.path.abspath(__file__))))
+
 import html
 import re
 import unicodedata
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
+
+from preprocessing.shards import Step, run_stage
 
 GREEK_LETTERS = 'ΆΈ-ώἀ-ῼ'
 GREEK_LETTER = re.compile(f'[{GREEK_LETTERS}]')
@@ -20,6 +27,11 @@ CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]')
 # soft hyphen, zero-width space/joiners, bidi marks and embeddings, word joiner, BOM
 INVISIBLE = re.compile('[­​-‏‪-‮⁠-⁤﻿]')
 WHITESPACE = re.compile(r'\s+')
+# Footnote markers and Wikipedia maintenance tags: "[12]", "[citation needed]". The two sides of a translated
+# article number their references differently, so the markers are noise for translation.
+CITATION = re.compile(r'\[\s*(?:\d{1,3}|citation needed|better source needed|clarification needed|'
+                      r'εκκρεμεί παραπομπή|χρειάζεται παραπομπή)\s*\]', re.IGNORECASE)
+SPACE_BEFORE_PUNCT = re.compile(r'\s+([,.;:!?])')
 
 # "΄Αρθρο" -> "Άρθρο": a spacing tonos or acute typed before a word-initial capital vowel.
 SPACING_TONOS = re.compile(r'(?<!\w)[΄´]([ΑΕΗΙΟΥΩ])')
@@ -28,6 +40,11 @@ TONOS_CAPITALS = dict(zip('ΑΕΗΙΟΥΩ', 'ΆΈΉΊΌΎΏ'))
 WORD = re.compile(r'\w+')
 LATIN_TO_GREEK = dict(zip('ABEZHIKMNOPTXYovuµ', 'ΑΒΕΖΗΙΚΜΝΟΡΤΧΥονυμ'))
 GREEK_TO_LATIN = {g: l for l, g in LATIN_TO_GREEK.items() if l != 'µ'}
+# PDF extraction writes Δ, Σ and Π as the math signs ∆, ∑ and ∏: "ΠΕΡΙΟ∆ΟΣ". Fixed next to a Greek letter only.
+MATH_SIGN = re.compile(f'(?<=[{GREEK_LETTERS}])[∆∑∏]|[∆∑∏](?=[{GREEK_LETTERS}])')
+MATH_TO_GREEK = {'∆': 'Δ', '∑': 'Σ', '∏': 'Π'}
+ENUMERATOR = re.compile(r'\(?\d{1,3}[.)]\s+(?=\S)')  # "52. ", "3) ", "(3) " at the start of a sentence
+LEADING_DIGIT = re.compile(r'\(?\d')
 
 GREEK_WORD = re.compile(f'[{GREEK_LETTERS}]+')
 APOSTROPHES = "'’ʼ"
@@ -36,7 +53,8 @@ APOSTROPHES = "'’ʼ"
 def fix_homoglyphs(text: str, lang: Optional[str] = None) -> str:
     """Within a mixed-script word, swap the minority script's look-alike letters into the majority script.
 
-    On a tie ("Tο") the side's own script wins: Greek for lang='el', Latin for lang='en'.
+    On a tie ("Tο") the side's own script wins: Greek for lang='el', Latin for lang='en'. Math signs used as
+    Greek capitals ("ΠΕΡΙΟ∆ΟΣ") become the letters.
     """
 
     def fix(match):
@@ -57,7 +75,7 @@ def fix_homoglyphs(text: str, lang: Optional[str] = None) -> str:
             return word.replace('µ', 'μ')
         return word
 
-    return WORD.sub(fix, text)
+    return WORD.sub(fix, MATH_SIGN.sub(lambda m: MATH_TO_GREEK[m.group(0)], text))
 
 
 def fix_final_sigma(text: str) -> str:
@@ -84,7 +102,8 @@ def normalize(text: str,
               lang: Optional[str] = None,
               spacing_tonos: bool = True,
               homoglyphs: bool = True,
-              final_sigma: bool = True) -> str:
+              final_sigma: bool = True,
+              citations: bool = True) -> str:
     if not text:
         return ''
 
@@ -92,6 +111,10 @@ def normalize(text: str,
     text = unicodedata.normalize('NFC', text)
     text = CONTROL.sub(' ', text)
     text = INVISIBLE.sub('', text)
+    if citations and '[' in text:
+        stripped = CITATION.sub('', text)
+        if stripped != text:  # "team [1], but" -> "team, but"
+            text = SPACE_BEFORE_PUNCT.sub(r'\1', stripped)
 
     if spacing_tonos:
         text = SPACING_TONOS.sub(lambda m: TONOS_CAPITALS[m.group(1)], text)
@@ -103,13 +126,33 @@ def normalize(text: str,
     return WHITESPACE.sub(' ', text).strip()
 
 
-class Normalizer:
+def strip_one_sided_enumerator(el: str, en: str) -> Tuple[str, str]:
+    """Drop a paragraph number that only one side starts with: "52. σημειώνει ότι" against "Notes that".
+
+    EU resolutions and conventions are numbered on one side in several corpora. Left in, the numbers rule
+    removes the pair; and a kept pair would teach the model to add or drop the number.
+    """
+    in_el, in_en = ENUMERATOR.match(el), ENUMERATOR.match(en)
+    if in_el and not LEADING_DIGIT.match(en):
+        el = el[in_el.end():]
+    elif in_en and not LEADING_DIGIT.match(el):
+        en = en[in_en.end():]
+    return el, en
+
+
+class Normalizer(Step):
     """Pipeline step: normalize both sides and drop pairs left with an empty side."""
+    version = 3
 
     def __init__(self, args):
         self.kwargs = dict(spacing_tonos=args.fix_spacing_tonos,
                            homoglyphs=args.fix_homoglyphs,
-                           final_sigma=args.fix_final_sigma)
+                           final_sigma=args.fix_final_sigma,
+                           citations=args.strip_citations)
+        self.enumerators = args.fix_enumerators
+
+    def state(self):
+        return self.kwargs, self.enumerators
 
     def text(self, text: str, lang: str) -> str:
         return normalize(text, lang, **self.kwargs)
@@ -118,13 +161,14 @@ class Normalizer:
         df = df.copy()
         df['el'] = [self.text(t, 'el') for t in df['el']]
         df['en'] = [self.text(t, 'en') for t in df['en']]
+        if self.enumerators:
+            pairs = [strip_one_sided_enumerator(el, en) for el, en in zip(df['el'], df['en'])]
+            df['el'], df['en'] = [p[0] for p in pairs], [p[1] for p in pairs]
         reasons = np.where((df['el'] == '') | (df['en'] == ''), 'empty', '').astype(object)
         return df, reasons
 
 
 def run(conf, corpora, overwrite: bool = False):
-    from preprocessing.shards import run_stage
-
     step = Normalizer(conf.filter_args.normalize)
     return run_stage(conf, 'normalize', 'raw', corpora, lambda corpus, i, src: step, overwrite=overwrite)
 
@@ -132,5 +176,10 @@ def run(conf, corpora, overwrite: bool = False):
 if __name__ == "__main__":
     for sentence in ['΄Αρθρο 5: Η εφαρµογή του κανονισμου', 'Tο κείμενo είναι σωστό;',
                      'Ο αριθμοσ των ατομων σ\' αυτή την πολη', 'βλ. σσ. 12-14 &amp; <b>Πίνακας</b>',
-                     'The Οlympic Games​ took place in Athens;']:
+                     'The Οlympic Games​ took place in Athens;',
+                     'Έφυγε το 1579 [1], όπως γράφει.[12][citation needed] Μετά γύρισε. [3]',
+                     'ΣΥΝ∆ΡΟΜΗ ∆ΙΚΗΓΟΡΟΥ: ∆x = 5']:
         print(repr(sentence), '->', repr(normalize(sentence, 'en' if sentence.startswith('The') else 'el')))
+    for pair in [('52. σημειώνει ότι', 'Notes that'), ('Κάθε Κράτος μπορεί', '1. Each State may'),
+                 ('3. Τρίτο', '3. Third'), ('3. Τρίτο', '4 people'), ('1984. Ο Όργουελ', 'Orwell')]:
+        print(pair, '->', strip_one_sided_enumerator(*pair))

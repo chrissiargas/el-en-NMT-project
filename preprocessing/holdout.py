@@ -4,6 +4,10 @@ Units are blocks of `block_size` consecutive lines that never cross an OPUS docu
 file). When a corpus ships as a single document (SETIMES, TED2020) the blocks are simply consecutive
 lines. Whole units are drawn at random until `size` usable pairs are collected. The held-out sentences
 leave the training data in the decontamination step, which matches on normalized text.
+
+A pair is usable as a test pair when it passes the rule filters of step 4 and is not a repeat of an earlier
+pair of the corpus: a test reference should not be a misaligned line, and corpora such as EMEA repeat the same
+boilerplate sentences thousands of times. The files keep the text as published.
 """
 import os
 
@@ -11,7 +15,9 @@ import numpy as np
 import pandas as pd
 
 from preprocessing import paths
+from preprocessing.decontaminate import match_key
 from preprocessing.normalize import Normalizer
+from preprocessing.rules import RuleFilter
 from preprocessing.shards import read_stage, write_jsonl
 
 
@@ -24,15 +30,16 @@ def units(df: pd.DataFrame, block_size: int) -> pd.Series:
 
 
 def carve(conf, corpus: str) -> pd.DataFrame:
-    h, rules = conf.filter_args.holdout, conf.filter_args.rules
+    h = conf.filter_args.holdout
     df = read_stage(conf, 'raw', corpus, columns=['el', 'en', 'doc_id', 'line_id'])
 
-    normalizer = Normalizer(conf.filter_args.normalize)
+    normalizer, rules = Normalizer(conf.filter_args.normalize), RuleFilter(conf.filter_args.rules)
     el = [normalizer.text(t, 'el') for t in df['el']]
     en = [normalizer.text(t, 'en') for t in df['en']]
-    n_words = lambda texts: np.array([len(t.split()) for t in texts])
-    usable = (n_words(el) >= 1) & (n_words(en) >= 1) & (n_words(el) <= rules.max_words) & \
-             (n_words(en) <= rules.max_words) & (np.array(el) != np.array(en))
+    passes = np.array([bool(a) and bool(b) and rules.reason(a, b, len(a.split()), len(b.split())) == ''
+                       for a, b in zip(el, en)])
+    repeated = pd.Series([match_key(a) + '\t' + match_key(b) for a, b in zip(el, en)]).duplicated().values
+    usable = passes & ~repeated
 
     df['unit'] = units(df, h.block_size)
     usable_per_unit = pd.Series(usable).groupby(df['unit'].values, sort=False).sum()

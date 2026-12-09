@@ -3,6 +3,7 @@
     python constructors/opus.py                       # every corpus selected by main_args.tiers
     python constructors/opus.py --corpora Europarl SETIMES
     python constructors/opus.py --download_only
+    python constructors/opus.py --audit               # compare config/corpora.yaml with the live OPUS listing
 
 Each row keeps the untouched text plus `doc_id` (the source document from the archive's `.ids` file, when
 there is one) and `line_id` (position in the archive), so every later pair traces back to OPUS.
@@ -15,6 +16,7 @@ sys.path.insert(0, dirname(dirname(os.path.abspath(__file__))))
 import argparse
 import io
 import json
+import time
 import zipfile
 from itertools import zip_longest
 from concurrent.futures import ProcessPoolExecutor
@@ -28,7 +30,7 @@ from config.parser import Parser
 from preprocessing import paths
 from preprocessing.shards import write_json, write_shard, STATS
 
-API = 'https://opus.nlpl.eu/opusapi/'
+API = 'https://opus.nlpl.eu/opusapi'
 
 
 class opus:
@@ -59,16 +61,24 @@ class opus:
         headers = {'Range': f'bytes={done}-'} if done else {}
 
         with requests.get(entry['url'], headers=headers, stream=True, timeout=60) as response:
-            response.raise_for_status()
-            if done and response.status_code != 206:  # server ignored the range: start over
-                done = 0
-            total = done + int(response.headers.get('Content-Length', 0))
-            with open(part, 'ab' if done else 'wb') as f, \
-                    tqdm(total=total, initial=done, unit='B', unit_scale=True, desc=corpus, ncols=100) as bar:
-                for chunk in response.iter_content(chunk_size=1 << 20):
-                    f.write(chunk)
-                    bar.update(len(chunk))
+            if not (done and response.status_code == 416):  # 416: the .part file already holds every byte
+                response.raise_for_status()
+                if done and response.status_code != 206:  # server ignored the range: start over
+                    done = 0
+                total = done + int(response.headers.get('Content-Length', 0))
+                with open(part, 'ab' if done else 'wb') as f, \
+                        tqdm(total=total, initial=done, unit='B', unit_scale=True, desc=corpus, ncols=100) as bar:
+                    for chunk in response.iter_content(chunk_size=1 << 20):
+                        f.write(chunk)
+                        bar.update(len(chunk))
+                # A dropped connection can end the stream early without an error.
+                size = os.path.getsize(part)
+                assert total == done or size == total, \
+                    f'{corpus}: download stopped at {size:,} of {total:,} bytes; run again to resume'
 
+        if not zipfile.is_zipfile(part):
+            os.remove(part)
+            raise IOError(f'{corpus}: {entry["url"]} did not return a zip archive; run again')
         os.replace(part, target)
         return target
 
@@ -132,17 +142,70 @@ class opus:
         return n
 
 
+def audit(conf: Parser):
+    """Compare config/corpora.yaml with the corpora OPUS lists for this pair right now."""
+    source, target = conf.pair.split('-')
+    response = requests.get(API, params={'source': source, 'target': target, 'preprocessing': 'moses',
+                                         'version': 'latest'}, timeout=60)
+    response.raise_for_status()
+    live = {}
+    for entry in response.json()['corpora']:
+        live.setdefault(entry['corpus'], entry)
+
+    def pairs(names):
+        return sum(int(live[n]['alignment_pairs'] or 0) for n in names if n in live)
+
+    enabled = [n for n, c in conf.registry.items() if c.enabled]
+    selected = conf.get_corpora()
+    print(f'OPUS lists {len(live)} {conf.pair} corpora; config/corpora.yaml has {len(conf.registry)}')
+    print(f'  enabled: {len(enabled)} corpora, {pairs(enabled):,} pairs')
+    print(f'  selected by main_args.tiers {conf.tiers}: {len(selected)} corpora, {pairs(selected):,} pairs')
+    for reason in sorted({c.note for c in conf.registry.values() if not c.enabled}):
+        names = [n for n, c in conf.registry.items() if not c.enabled and c.note == reason]
+        print(f'  disabled, {reason}: {", ".join(names)}')
+
+    problems = [f'on OPUS but not in the registry: {n} {e["version"]} ({int(e["alignment_pairs"] or 0):,} pairs)'
+                for n, e in live.items() if n not in conf.registry]
+    problems += [f'in the registry but not on OPUS: {n}' for n in conf.registry if n not in live]
+    problems += [f'newer version on OPUS: {n} {c.version} -> {live[n]["version"]}'
+                 for n, c in conf.registry.items() if n in live and live[n]['version'] != c.version]
+    print('\n'.join(['Differences:'] + [f'  {p}' for p in problems]) if problems else 'The registry matches OPUS.')
+    return problems
+
+
 def _convert(args):
-    conf, corpus, download_only = args
+    """Download (resuming a partial file) and convert one corpus; returns (corpus, error or None)."""
+    conf, corpus, download_only, attempts = args
     builder = opus(conf)
-    return builder.download(corpus) if download_only else builder.convert(corpus)
+    message = None
+    for attempt in range(1, attempts + 1):
+        try:
+            builder.download(corpus) if download_only else builder.convert(corpus)
+            return corpus, None
+        except (requests.RequestException, OSError, AssertionError, zipfile.BadZipFile) as error:
+            message = f'{type(error).__name__}: {error}'
+            print(f'[raw] {corpus}: attempt {attempt}/{attempts} failed: {message}', flush=True)
+            if attempt < attempts:
+                time.sleep(30 * attempt)
+    return corpus, message
 
 
-def run(conf, corpora: List[str], download_only: bool = False, overwrite: bool = False, workers: int = 4):
+def run(conf, corpora: List[str], download_only: bool = False, overwrite: bool = False, workers: int = 4,
+        attempts: int = 3) -> List[str]:
+    """Fetch and convert every corpus not converted yet. One corpus failing does not stop the others;
+    returns the names of the ones that failed (run again to resume them)."""
     todo = [c for c in corpora
             if overwrite or download_only or not os.path.exists(os.path.join(paths.stage_dir(conf, 'raw', c), STATS))]
+    print(f'[raw] {len(corpora) - len(todo)} of {len(corpora)} corpora already converted; {len(todo)} to do')
+    failed = []
     with ProcessPoolExecutor(max_workers=workers) as executor:
-        list(executor.map(_convert, [(conf, c, download_only) for c in todo]))
+        for corpus, error in executor.map(_convert, [(conf, c, download_only, attempts) for c in todo]):
+            if error:
+                failed.append(corpus)
+                print(f'[raw] FAILED {corpus}: {error}', flush=True)
+    if failed:
+        print(f'[raw] {len(failed)} corpora failed: {failed}. Run the same command again to resume them.')
+    return failed
 
 
 if __name__ == '__main__':
@@ -151,9 +214,14 @@ if __name__ == '__main__':
     parser.add_argument('--config', type=str, default=None)
     parser.add_argument('--corpora', nargs='+', default=None)
     parser.add_argument('--download_only', action='store_true')
+    parser.add_argument('--audit', action='store_true', help='compare the registry with the live OPUS listing')
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--workers', type=int, default=4, help='corpora downloaded/converted in parallel')
+    parser.add_argument('--attempts', type=int, default=3, help='tries per corpus on a network or archive error')
     args = parser.parse_args()
 
     conf = Parser().get_args(args.exp, args.config)
-    run(conf, conf.get_corpora(args.corpora), args.download_only, args.overwrite, args.workers)
+    if args.audit:
+        sys.exit(1 if audit(conf) else 0)
+    sys.exit(1 if run(conf, conf.get_corpora(args.corpora), args.download_only, args.overwrite, args.workers,
+                    args.attempts) else 0)

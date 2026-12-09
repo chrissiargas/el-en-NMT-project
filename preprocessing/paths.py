@@ -13,7 +13,7 @@ import glob
 import os
 from typing import List
 
-STAGES = ['raw', 'normalize', 'decontaminate', 'dedup', 'rules', 'langid', 'score', 'budget']
+STAGES = ['raw', 'normalize', 'decontaminate', 'dedup', 'rules', 'langid', 'score', 'quality']
 TTS_STAGES = ['tts_clean', 'tts_dedup']
 
 

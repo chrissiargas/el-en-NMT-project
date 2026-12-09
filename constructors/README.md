@@ -32,6 +32,7 @@ Checks:
 - Fails if the `.el` and `.en` files have different line counts.
 - Warns if the row count differs from the pair count OPUS lists.
 - Splits lines on `\n` only, so a stray `\r` inside a sentence cannot shift the alignment.
+- Fails if a download ends early or is not a zip archive (a web filter may answer with an HTML page). Run it again to resume.
 
 It writes `_stats.json`, which `preprocessing/report.py` uses for raw counts. Corpora that are already converted are skipped.
 
@@ -39,16 +40,23 @@ It writes `_stats.json`, which `preprocessing/report.py` uses for raw counts. Co
 | --- | --- |
 | `--corpora A B` | Only these corpora (names as in `corpora.yaml`) |
 | `--download_only` | Fetch archives, skip conversion |
+| `--audit` | Compare `config/corpora.yaml` with the live OPUS listing and stop; downloads nothing |
 | `--overwrite` | Convert again even if `stages/raw/{corpus}` exists |
 | `--workers N` | Corpora processed in parallel (default 4) |
+| `--attempts N` | Tries per corpus on a network or archive error, 30 s apart and longer each time (default 3) |
 
-## `flores.py`: FLORES+ dev and devtest
+A corpus that fails every try is listed at the end and the script exits with code 1; the others are finished. Run it again to resume.
 
-Downloads `dev/` and `devtest/` for `ell_Grek` and `eng_Latn` from [`openlanguagedata/flores_plus`](https://huggingface.co/datasets/openlanguagedata/flores_plus), the maintained continuation of FLORES-200, and joins the two languages by sentence ID.
+## `flores.py`: FLORES dev and devtest
 
-- Output: `eval/flores_dev.jsonl` (997 pairs, checkpoint selection) and `eval/flores_devtest.jsonl` (1,012 pairs, main test set).
-- The dataset is gated: accept its terms on the Hub and run `huggingface-cli login` first.
-- The Hub cache goes to `data_args.hf_cache` (the script calls `set_environment`).
+Writes `eval/flores_dev.jsonl` (997 pairs, checkpoint selection) and `eval/flores_devtest.jsonl` (1,012 pairs, main test set) from one of two sources:
+
+| `--source` | Where from | Needs |
+| --- | --- | --- |
+| `flores_plus` (default) | `dev/` and `devtest/` for `ell_Grek` and `eng_Latn` from [`openlanguagedata/flores_plus`](https://huggingface.co/datasets/openlanguagedata/flores_plus), the maintained continuation of FLORES-200, joined by sentence ID | the dataset is gated: accept its terms on the Hub and run `huggingface-cli login`. The Hub cache goes to `data_args.hf_cache` |
+| `flores200` | the public FLORES-200 archive (`dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz`, 25 MB), saved to `downloads/flores200/` | nothing. `--tarball path` reads an archive copied by hand. `run_all.py` uses this source, because space cannot log in to the Hub |
+
+Each row's `release` says which one it came from. FLORES+ has corrected a few sentences since FLORES-200, so compare scores only within one release.
 
 ## `ntrex.py`: NTREX-128
 

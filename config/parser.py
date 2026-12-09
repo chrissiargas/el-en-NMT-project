@@ -155,18 +155,26 @@ class Parser:
         self.filter_args = Args()
         self.filter_args.samples = f['samples']
         self.filter_args.holdout = section(f['holdout'], ['corpora', 'size', 'block_size'], 'filter_args.holdout')
-        self.filter_args.normalize = section(f['normalize'], ['fix_spacing_tonos', 'fix_homoglyphs', 'fix_final_sigma'], 'filter_args.normalize')
+        self.filter_args.normalize = section(f['normalize'], [
+            'fix_spacing_tonos', 'fix_homoglyphs', 'fix_final_sigma', 'strip_citations', 'fix_enumerators'
+        ], 'filter_args.normalize')
         self.filter_args.decontaminate = section(f['decontaminate'], ['ngram', 'min_words'], 'filter_args.decontaminate')
-        self.filter_args.dedup = section(f['dedup'], ['max_translations'], 'filter_args.dedup')
+        self.filter_args.dedup = section(f['dedup'], ['loose', 'max_translations'], 'filter_args.dedup')
         self.filter_args.rules = section(f['rules'], [
-            'min_words', 'max_words', 'min_char_ratio', 'max_char_ratio', 'min_greek', 'min_latin',
-            'max_non_alpha', 'max_repeat', 'match_numbers', 'match_urls'
+            'min_words', 'max_words', 'max_word_chars', 'min_char_ratio', 'max_char_ratio', 'min_greek', 'min_latin',
+            'min_accented', 'max_non_alpha', 'max_repeat', 'match_numbers', 'match_urls'
         ], 'filter_args.rules')
-        self.filter_args.langid = section(f['langid'], ['model', 'min_confidence', 'min_words', 'num_workers'], 'filter_args.langid')
+        self.filter_args.langid = section(f['langid'], ['model', 'reject_confidence', 'min_words', 'num_workers'], 'filter_args.langid')
         self.filter_args.scoring = section(f['scoring'], [
-            'tiers', 'bicleaner_model', 'bicleaner_cmd', 'bicleaner_args', 'labse_model', 'labse_batch_size'
+            'tiers', 'bicleaner_model', 'bicleaner_cmd', 'bicleaner_args', 'labse_model', 'labse_batch_size', 'labse_fp16'
         ], 'filter_args.scoring')
-        self.filter_args.budget = section(f['budget'], ['min_bicleaner', 'total', 'temperature'], 'filter_args.budget')
+        self.filter_args.quality = section(f['quality'], [
+            'min_bicleaner', 'min_labse', 'max_pairs', 'temperature'
+        ], 'filter_args.quality')
+        for key in ('min_bicleaner', 'min_labse'):
+            per_tier = self.filter_args.quality[key]
+            assert isinstance(per_tier, dict) and set(per_tier) == set(TIERS), \
+                f'filter_args.quality.{key} needs one value (or null) for each tier of {TIERS}'
 
         ## Final Data Sets
         s = args.set_args
@@ -185,7 +193,7 @@ class Parser:
         assert self.train_args.direction in ('el-en', 'en-el'), self.train_args.direction
 
         ## Greek Text for TTS
-        self.tts_args = section(args.tts_args, ['corpora', 'min_words', 'max_words'], 'tts_args')
+        self.tts_args = section(args.tts_args, ['corpora', 'min_words'], 'tts_args')
 
         ## Corpus Registry
         with open(args.registry, 'r') as rf:
@@ -193,9 +201,11 @@ class Parser:
 
         self.registry = {}
         for name, values in registry.items():
-            values = {'enabled': True, 'min_bicleaner': None, 'cap': None, **values}
-            corpus = section(values, ['version', 'tier', 'domain', 'enabled', 'min_bicleaner', 'cap'], f'corpora.{name}')
+            values = {'enabled': True, 'min_bicleaner': None, 'cap': None, 'note': None, **values}
+            corpus = section(values, ['version', 'tier', 'domain', 'enabled', 'min_bicleaner', 'cap', 'note'],
+                             f'corpora.{name}')
             assert corpus.tier in TIERS, f'corpora.{name}: unknown tier {corpus.tier}'
+            assert corpus.enabled or corpus.note, f'corpora.{name}: a disabled corpus needs a note saying why'
             self.registry[name] = corpus
 
         return self
