@@ -206,15 +206,16 @@ def check_models(conf, c: Checks):
 
 
 def check_network(conf, c: Checks, corpora: List[str]):
-    """Returns (pairs listed by OPUS for the selected corpora, their archive bytes), or (None, None)."""
-    import requests
+    """Returns (pairs listed by OPUS for the selected corpora, their archive bytes), or (None, None).
+
+    The downloads need the archive store; the API only gives their URLs, which constructors/opus.py can also
+    take from config/opus_listing.json. So a blocked API is a note, a blocked archive store a FAIL."""
+    from constructors.opus import api_entries, saved_listing, offline_entry, LISTING
     source, target = conf.pair.split('-')
-    listed = zip_bytes = None
+    live = {}
     try:
-        response = requests.get(API, params={'source': source, 'target': target, 'preprocessing': 'moses',
-                                             'version': 'latest'}, timeout=60)
-        live = {}
-        for entry in response.json()['corpora']:
+        for entry in api_entries({'source': source, 'target': target, 'preprocessing': 'moses',
+                                  'version': 'latest'}):
             live.setdefault(entry['corpus'], entry)
         c.report(True, f'OPUS API answers: {len(live)} {conf.pair} corpora listed')
         missing = [n for n in corpora if n not in live]
@@ -222,16 +223,28 @@ def check_network(conf, c: Checks, corpora: List[str]):
         if missing or newer:
             c.note(f'registry vs OPUS: not listed {missing}, newer version on OPUS {newer} '
                    f'(python constructors/opus.py --audit)')
+    except Exception as error:  # noqa: BLE001
+        live = saved_listing(conf.pair)
+        c.note(f'OPUS API {API}: {type(error).__name__}: {error}')
+        c.note(f'downloads will take their URLs from {LISTING} ({len(live)} corpora) or the URL pattern')
+
+    listed = zip_bytes = None
+    if live:
         listed = sum(int(live[n]['alignment_pairs'] or 0) for n in corpora if n in live)
         zip_bytes = sum(int(float(live[n].get('size') or 0) * 1024) for n in corpora if n in live)
         print(f'  selected: {len(corpora)} corpora, {listed:,} pairs, {zip_bytes / 1e9:,.1f} GB of archives')
-        sample = live.get('Books') or next(iter(live.values()))
-        status, kind, head = first_bytes(sample['url'])
+
+    sample = 'Books' if 'Books' in conf.registry else corpora[0]
+    url = (live[sample]['url'] if sample in live and live[sample]['version'] == conf.registry[sample].version
+           else offline_entry(conf, sample)['url'])
+    try:
+        status, kind, head = first_bytes(url)
         c.report(status in (200, 206) and head[:2] == b'PK',
-                 f'OPUS archive store returns zip files: {sample["url"]} -> HTTP {status}, {kind or "?"}'
-                 + (', an HTML page (blocked by the web filter?)' if looks_like_html(head) else ''))
+                 f'OPUS archive store returns zip files: {url} -> HTTP {status}, {kind or "?"}'
+                 + (', an HTML page (blocked by the web filter?)' if looks_like_html(head) else '')
+                 + ('' if head[:2] == b'PK' else f', starts with {head[:80]!r}'))
     except Exception as error:  # noqa: BLE001
-        c.report(False, f'OPUS API {API}: {type(error).__name__}: {error}')
+        c.report(False, f'OPUS archive store {url}: {type(error).__name__}: {error}')
 
     have_ntrex = os.path.exists(paths.eval_file(conf, 'ntrex'))
     try:

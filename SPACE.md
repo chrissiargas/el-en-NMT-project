@@ -228,7 +228,8 @@ Columns: `el`, `en`, `doc_id`, `line_id` (position in the OPUS archive), `corpus
 | --- | --- |
 | check: `language ID model glotlid: ... LocalEntryNotFoundError` or `OfflineModeIsEnabled` | GlotLID is not in `$B/hf/hub`: see Models (step 1) |
 | check: `LaBSE ...: ... couldn't connect` / `not found` | same, for `models--sentence-transformers--LaBSE` |
-| check: `OPUS archive store ... an HTML page` or `OPUS API ...: JSONDecodeError` | the web filter blocks OPUS. Send me the line: the downloads then have to come from another machine |
+| check: `note  OPUS API ...: ... not JSON` | the API is blocked (it is on space as of 2026-12-09). Harmless while the archive store line is `ok`: downloads take their URLs from `config/opus_listing.json` |
+| check: `FAIL  OPUS archive store ...` | the web filter blocks the archives too. Send me the line: the downloads then have to come from another machine |
 | check: `FLORES-200 archive` FAIL | download `https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz` elsewhere (25 MB), copy it to space, and add `--flores_tarball <path>` to the run_all command |
 | check: `NTREX on GitHub` FAIL | copy `eval/ntrex.jsonl` from a machine where `python constructors/ntrex.py` works to `$B/cache/datasets/el-en-nmt/el-en/eval/` |
 | check: `GPU n ...: in use by another job` | see step 2; the score step needs memory on both GPUs |

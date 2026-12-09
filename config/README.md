@@ -7,6 +7,7 @@ Every setting of the project lives here, as in hung-asr-aws.
 | `my_config.yaml` | Paths, filtering thresholds, set sizes and training-data options |
 | `my_config_exp{N}.yaml` | Optional experiment variants, selected with `--exp N` |
 | `corpora.yaml` | Registry of the OPUS corpora: version, tier and per-corpus overrides |
+| `opus_listing.json` | Saved OPUS API listing for el-en (URLs, pair counts, sizes), used when the API is unreachable. Written by `constructors/opus.py --audit --save_listing` |
 | `parser.py` | Loads both files into one object and checks every key |
 
 ## Loading

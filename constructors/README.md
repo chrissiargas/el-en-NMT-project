@@ -17,7 +17,7 @@ Run all three before the pipeline: the `decontaminate` step refuses to run while
 
 For each corpus in `config/corpora.yaml` that is enabled and in `main_args.tiers` (or each one named with `--corpora`):
 
-1. **Resolve** the Moses download URL for that corpus and version through the OPUS API.
+1. **Resolve** the Moses download URL for that corpus and version through the OPUS API. If the API does not answer with JSON (on space a web filter blocks it, while the archive store stays reachable), the URL comes from `config/opus_listing.json`, a saved copy of the API's el-en listing, or else from the store's pattern `object.pouta.csc.fi/OPUS-{corpus}/{version}/moses/el-en.txt.zip`. Refresh the copy with `--audit --save_listing`.
 2. **Download** the archive to `downloads/{corpus}/{version}/el-en.txt.zip`. Interrupted downloads resume from the `.part` file, and the API entry is saved next to the archive as `opus.json`.
 3. **Convert** the aligned `.el` / `.en` files into parquet shards of `data_args.shard_size` rows in `stages/raw/{corpus}/part-NNNNN.parquet`.
 
@@ -41,6 +41,7 @@ It writes `_stats.json`, which `preprocessing/report.py` uses for raw counts. Co
 | `--corpora A B` | Only these corpora (names as in `corpora.yaml`) |
 | `--download_only` | Fetch archives, skip conversion |
 | `--audit` | Compare `config/corpora.yaml` with the live OPUS listing and stop; downloads nothing |
+| `--save_listing` | With `--audit`: also save the listing to `config/opus_listing.json` |
 | `--overwrite` | Convert again even if `stages/raw/{corpus}` exists |
 | `--workers N` | Corpora processed in parallel (default 4) |
 | `--attempts N` | Tries per corpus on a network or archive error, 30 s apart and longer each time (default 3) |

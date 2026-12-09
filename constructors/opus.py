@@ -4,6 +4,11 @@
     python constructors/opus.py --corpora Europarl SETIMES
     python constructors/opus.py --download_only
     python constructors/opus.py --audit               # compare config/corpora.yaml with the live OPUS listing
+    python constructors/opus.py --audit --save_listing    # ... and refresh config/opus_listing.json
+
+Download URLs come from the OPUS API. When it does not answer with JSON (a web filter may block it while the
+archive store, object.pouta.csc.fi, stays reachable), they come from config/opus_listing.json, a saved copy of
+the API's el-en listing, or else from the archive store's fixed URL pattern.
 
 Each row keeps the untouched text plus `doc_id` (the source document from the archive's `.ids` file, when
 there is one) and `line_id` (position in the archive), so every later pair traces back to OPUS.
@@ -31,6 +36,41 @@ from preprocessing import paths
 from preprocessing.shards import write_json, write_shard, STATS
 
 API = 'https://opus.nlpl.eu/opusapi'
+LISTING = os.path.join(dirname(dirname(os.path.abspath(__file__))), 'config', 'opus_listing.json')
+ARCHIVE_URL = 'https://object.pouta.csc.fi/OPUS-{corpus}/{version}/moses/{pair}.txt.zip'
+
+
+def api_entries(params: Dict) -> List[Dict]:
+    """The API's answer, or an error that says what came back instead of JSON."""
+    response = requests.get(API, params=params, timeout=60)
+    response.raise_for_status()
+    try:
+        return response.json()['corpora']
+    except ValueError:
+        head = response.content[:200].decode('utf-8', 'replace').replace('\n', ' ')
+        raise ValueError(f'the OPUS API answered HTTP {response.status_code}, '
+                         f'{response.headers.get("Content-Type", "no content type")}, not JSON: {head!r}') from None
+
+
+def saved_listing(pair: str) -> Dict[str, Dict]:
+    """config/opus_listing.json: corpus -> API entry, saved by `opus.py --audit --save_listing`."""
+    if not os.path.exists(LISTING):
+        return {}
+    with open(LISTING, 'r') as f:
+        saved = json.load(f)
+    return {e['corpus']: e for e in saved['corpora'] if f'{e["source"]}-{e["target"]}' == pair}
+
+
+def offline_entry(conf: Parser, corpus: str) -> Dict:
+    """The API entry of a corpus without the API: the saved listing, or the archive store's URL pattern."""
+    version = conf.registry[corpus].version
+    entry = saved_listing(conf.pair).get(corpus)
+    if entry and entry['version'] == version:
+        return {**entry, 'resolved_from': os.path.basename(LISTING)}
+    source, target = conf.pair.split('-')
+    return {'corpus': corpus, 'version': version, 'source': source, 'target': target, 'alignment_pairs': None,
+            'url': ARCHIVE_URL.format(corpus=corpus, version=version, pair=conf.pair),
+            'resolved_from': 'URL pattern'}
 
 
 class opus:
@@ -40,10 +80,14 @@ class opus:
 
     def resolve(self, corpus: str) -> Dict:
         version = self.conf.registry[corpus].version
-        response = requests.get(API, params={'corpus': corpus, 'source': self.source, 'target': self.target,
-                                             'preprocessing': 'moses', 'version': version}, timeout=60)
-        response.raise_for_status()
-        entries = response.json()['corpora']
+        try:
+            entries = api_entries({'corpus': corpus, 'source': self.source, 'target': self.target,
+                                   'preprocessing': 'moses', 'version': version})
+        except (requests.RequestException, ValueError) as error:
+            entry = offline_entry(self.conf, corpus)
+            print(f'[raw] {corpus}: no OPUS API ({type(error).__name__}: {error}); '
+                  f'URL from the {entry["resolved_from"]}: {entry["url"]}', flush=True)
+            return entry
         assert entries, f'OPUS has no Moses release of {corpus} {version} for {self.conf.pair}'
         return entries[0]
 
@@ -135,22 +179,24 @@ class opus:
 
         with open(os.path.join(paths.download_dir(self.conf, corpus), 'opus.json'), 'r') as f:
             expected = json.load(f)['alignment_pairs']
-        if expected != n:
+        if expected is not None and expected != n:
             print(f'[raw] WARNING {corpus}: {n:,} lines, OPUS lists {expected:,} pairs')
         write_json({'in': n, 'out': n, 'removed': {}}, os.path.join(folder, STATS))
         print(f'[raw] {corpus}: {n:,} pairs in {shard + 1} shards')
         return n
 
 
-def audit(conf: Parser):
+def audit(conf: Parser, save_listing: bool = False):
     """Compare config/corpora.yaml with the corpora OPUS lists for this pair right now."""
     source, target = conf.pair.split('-')
-    response = requests.get(API, params={'source': source, 'target': target, 'preprocessing': 'moses',
-                                         'version': 'latest'}, timeout=60)
-    response.raise_for_status()
+    entries = api_entries({'source': source, 'target': target, 'preprocessing': 'moses', 'version': 'latest'})
     live = {}
-    for entry in response.json()['corpora']:
+    for entry in entries:
         live.setdefault(entry['corpus'], entry)
+    if save_listing:
+        write_json({'fetched': time.strftime('%Y-%m-%d'), 'query': f'{API}?source={source}&target={target}'
+                    f'&preprocessing=moses&version=latest', 'corpora': entries}, LISTING)
+        print(f'Saved the listing of {len(entries)} entries to {LISTING}')
 
     def pairs(names):
         return sum(int(live[n]['alignment_pairs'] or 0) for n in names if n in live)
@@ -215,6 +261,7 @@ if __name__ == '__main__':
     parser.add_argument('--corpora', nargs='+', default=None)
     parser.add_argument('--download_only', action='store_true')
     parser.add_argument('--audit', action='store_true', help='compare the registry with the live OPUS listing')
+    parser.add_argument('--save_listing', action='store_true', help=f'with --audit: save the listing to {LISTING}')
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--workers', type=int, default=4, help='corpora downloaded/converted in parallel')
     parser.add_argument('--attempts', type=int, default=3, help='tries per corpus on a network or archive error')
@@ -222,6 +269,6 @@ if __name__ == '__main__':
 
     conf = Parser().get_args(args.exp, args.config)
     if args.audit:
-        sys.exit(1 if audit(conf) else 0)
+        sys.exit(1 if audit(conf, args.save_listing) else 0)
     sys.exit(1 if run(conf, conf.get_corpora(args.corpora), args.download_only, args.overwrite, args.workers,
                     args.attempts) else 0)
