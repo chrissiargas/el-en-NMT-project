@@ -59,9 +59,10 @@ conda create -p /data-sinno/c.siargkas/envs/bicleaner python=3.11 -y
 /data-sinno/c.siargkas/envs/bicleaner/bin/pip install --no-cache-dir "bicleaner-ai==3.6" "tensorflow[and-cuda]>=2.16,<2.21"
 ```
 (TensorFlow's CUDA libraries need driver 525 or newer.) Test it on two pairs; the first run downloads the en-el
-model (about 1 GB) into the shared Hugging Face cache:
+model (about 1 GB) into the shared Hugging Face cache. TensorFlow takes every GPU it can see, so give it one
+free GPU (here 2), as the score step does:
 ```bash
-printf 'The cat sleeps on the sofa.\tΗ γάτα κοιμάται στον καναπέ.\nThe cat sleeps on the sofa.\tΗ Επιτροπή ενέκρινε τον προϋπολογισμό.\n' | HF_HOME=/data-sinno/c.siargkas/datasets/el-en-nmt/huggingface /data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify --scol 1 --tcol 2 --disable_hardrules - - bitextor/bicleaner-ai-full-en-el
+printf 'The cat sleeps on the sofa.\tΗ γάτα κοιμάται στον καναπέ.\nThe cat sleeps on the sofa.\tΗ Επιτροπή ενέκρινε τον προϋπολογισμό.\n' | CUDA_VISIBLE_DEVICES=2 TF_FORCE_GPU_ALLOW_GROWTH=true HF_HOME=/data-sinno/c.siargkas/datasets/el-en-nmt/huggingface /data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify --scol 1 --tcol 2 --disable_hardrules - - bitextor/bicleaner-ai-full-en-el
 ```
 It prints both lines with a score added: high (near 1) for the first, low for the second. To run without
 Bicleaner, set `filter_args.scoring.bicleaner_cmd: null`: the quality cut then uses LaBSE alone.

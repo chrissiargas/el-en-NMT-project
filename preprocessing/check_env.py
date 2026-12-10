@@ -219,8 +219,12 @@ def check_models(conf, c: Checks):
         found = shutil.which(program) is not None
         c.report(found, f'Bicleaner command found: {program}' + ('' if found else ' (install it: see LOCAL.md)'))
         if found:
+            saved = os.environ.get('CUDA_VISIBLE_DEVICES')
             try:
+                from nmt_utils.environment import gpu_devices
                 from preprocessing.scoring import bicleaner
+                # As in the score step: one GPU of data_args.gpus, so TensorFlow leaves the others alone.
+                os.environ['CUDA_VISIBLE_DEVICES'] = (gpu_devices(conf) or [''])[0]
                 scores = bicleaner(['The Commission approves the proposal for the budget.', 'The cat sleeps on the sofa.'],
                                    ['Η Επιτροπή εγκρίνει την πρόταση για τον προϋπολογισμό.',
                                     'Η Επιτροπή εγκρίνει την πρόταση για τον προϋπολογισμό.'], s)
@@ -229,6 +233,11 @@ def check_models(conf, c: Checks):
             except Exception as error:  # noqa: BLE001
                 c.report(False, f'Bicleaner {s.bicleaner_model}: {type(error).__name__}: {error}. Run the command by '
                                 f'hand to see its output (LOCAL.md)')
+            finally:
+                if saved is None:
+                    os.environ.pop('CUDA_VISIBLE_DEVICES', None)
+                else:
+                    os.environ['CUDA_VISIBLE_DEVICES'] = saved
     else:
         c.note('Bicleaner is off (scoring.bicleaner_cmd: null): the quality step cuts on LaBSE alone')
 
