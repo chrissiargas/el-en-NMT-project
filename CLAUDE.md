@@ -25,6 +25,7 @@ python preprocessing/pipeline.py --steps rules langid --corpora Europarl --overw
 python preprocessing/report.py table
 python preprocessing/report.py inspect --stage rules --corpus HPLT --reason numbers -n 20
 python preprocessing/report.py bands --corpus QED --column labse   # pairs per score band, to set thresholds
+python preprocessing/results.py    # summary.md, CSV tables and figures of a finished run -> reports/results/
 ```
 
 On space the whole run is one command, `python preprocessing/run_all.py` (`--smoke` for 4 small corpora): `check_env.py`, `constructors/opus.py`, NTREX and FLORES-200, `pipeline.py --steps all`, then `export.py`, which packs a summary bundle and `stages/quality` as one tar per corpus into `{root}/export/`. Each run logs to `reports/logs/run-{time}/` (`run.log`, `status.json`, `provenance.txt`, config copies).

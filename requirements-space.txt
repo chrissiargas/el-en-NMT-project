@@ -17,4 +17,5 @@ pyyaml
 requests
 tqdm
 tabulate                      # report.py writes Markdown tables
+matplotlib                    # results.py figures
 pytest

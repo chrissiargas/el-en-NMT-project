@@ -14,6 +14,8 @@ Run from the repo root after the three constructors. Every script takes `--exp N
 
 **The filtered corpus is `stages/quality/{corpus}/part-*.parquet`**: every pair that passed all steps, with its scores, corpus and tier.
 
+`results.py` summarizes a finished run in `reports/results/`: `summary.md`, CSV tables per corpus, tier and domain, and figures (where the pairs went, pairs kept per corpus and domain, LaBSE scores per tier with the thresholds, sentence lengths, top removal reasons). It needs matplotlib.
+
 ## The whole run in one command
 
 `run_all.py` runs, each as its own process: `check_env.py` (machine, network, packages, models, disk), `constructors/opus.py`, the eval sets (NTREX, FLORES-200), `pipeline.py --steps all` and `export.py`. A failed phase stops it; running it again resumes. `SPACE.md` is the runbook for the space notebooks.

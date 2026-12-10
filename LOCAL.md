@@ -85,13 +85,13 @@ python preprocessing/run_all.py --config config/my_config_local.yaml --smoke --u
 ```
 It must end with `run_all: done`. Then delete it:
 ```bash
-rm -rf $D-smoke
+rm -rf /data-sinno/c.siargkas/datasets/el-en-nmt-smoke
 ```
 
 ## 6. Full run
 
 ```bash
-nohup python preprocessing/run_all.py --config config/my_config_local.yaml --until pipeline > $D/el-en-filter.log 2>&1 &
+nohup python preprocessing/run_all.py --config config/my_config_local.yaml --until pipeline > /data-sinno/c.siargkas/datasets/el-en-nmt/el-en-filter.log 2>&1 &
 ```
 - It downloads every corpus, builds the test sets (NTREX, FLORES-200), runs every filtering step, and writes
   a log folder per run under `$D/el-en/reports/logs/`. `--until pipeline` skips the export step, which packs
@@ -102,17 +102,16 @@ nohup python preprocessing/run_all.py --config config/my_config_local.yaml --unt
 
 ## 7. Monitor
 
-In a new terminal, `export D=...` again first.
 ```bash
-tail -f $D/el-en-filter.log
+tail -f /data-sinno/c.siargkas/datasets/el-en-nmt/el-en-filter.log
 ```
 (Ctrl-C stops only `tail`.) Which phase is running, and how each finished one ended:
 ```bash
-cat $(cat $D/el-en/reports/logs/LATEST)/status.json
+cat $(cat /data-sinno/c.siargkas/datasets/el-en-nmt/el-en/reports/logs/LATEST)/status.json
 ```
 The cause of a failure:
 ```bash
-grep -n -m5 -B2 -A25 "Traceback\|FAIL\|FAILED" $D/el-en-filter.log
+grep -n -m5 -B2 -A25 "Traceback\|FAIL\|FAILED" /data-sinno/c.siargkas/datasets/el-en-nmt/el-en-filter.log
 ```
 Pairs kept and removed so far, per step and corpus:
 ```bash
@@ -129,6 +128,13 @@ The filtered corpus is `$D/el-en/stages/quality/{corpus}/part-*.parquet`: every 
 with columns `el`, `en`, `corpus`, `tier`, `doc_id`, `line_id` (position in the OPUS archive), `el_words`,
 `en_words`, `lid_el`, `lid_en`, `labse`.
 
+Statistics and figures of the whole run, written to `.../el-en/reports/results/` (a few minutes; needs
+`pip install matplotlib`): `summary.md` with the headline numbers and tables per tier, domain and corpus, CSV
+tables, and figures of where the pairs went, what was kept per corpus and domain, the LaBSE scores per tier
+with their thresholds, sentence lengths, and the main removal reasons:
+```bash
+python preprocessing/results.py --config config/my_config_local.yaml
+```
 What each step removed, and why:
 ```bash
 python preprocessing/report.py table --config config/my_config_local.yaml
