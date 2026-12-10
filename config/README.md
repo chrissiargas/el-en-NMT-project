@@ -71,10 +71,10 @@ All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describe
 | Subsection | Step | Keys |
 | --- | --- | --- |
 | `holdout` | 1. In-domain test sets | `corpora` to hold out from, `size` pairs each, `block_size` consecutive lines per held-out unit (a unit never crosses an OPUS document) |
-| `normalize` | 2. Normalization | Fixes that can be switched off: `fix_spacing_tonos`, `fix_homoglyphs`, `fix_final_sigma`, `strip_citations` (footnote markers such as `[12]`) and `fix_enumerators` (a paragraph number that only one side starts with). NFC, HTML, control-character and whitespace cleanup always run. |
+| `normalize` | 2. Normalization | Fixes that can be switched off: `fix_spacing_tonos`, `fix_homoglyphs`, `fix_final_sigma`, `strip_citations` (footnote markers such as `[12]`) `fix_enumerators` (a paragraph number that only one side starts with), `fix_pdf_glyphs` ("piου" -> "που", "Συμßούλιο" -> "Συμβούλιο"), `fix_punct_spacing` (tokenized text), `strip_list_markers` (a leading bullet or dialogue dash) and `greek_question_mark` ("?" closing a Greek clause -> ";"). NFC, HTML, control-character and whitespace cleanup always run. |
 | `decontaminate` | 1b. Remove eval overlap | `ngram` size for overlap matching; `min_words` below which eval sentences are not exact-matched |
-| `dedup` | 3. Deduplication | `loose`: pairs that differ only in case or punctuation are duplicates; `max_translations` per identical Greek sentence and per identical English sentence |
-| `rules` | 4. Rule filters | Word-count range, `max_word_chars`, character-length ratio (el/en), minimum Greek/Latin letter share, `min_accented` (share of the Greek words needing an accent that have one), `max_non_alpha` share, `max_repeat` for repeated tokens, and whether numbers and URLs must match |
+| `dedup` | 3. Deduplication | `loose`: pairs that differ only in case or punctuation are duplicates; `ignore_accents`: also those that differ only in Greek accents; `max_translations` per identical Greek sentence and per identical English sentence; `max_per_template`: pairs per Greek line with accents and every token holding a digit or Latin letter masked (`null`: off) |
+| `rules` | 4. Rule filters | Word-count range, `max_word_chars`, character-length ratio (el/en), minimum Greek/Latin letter share, `min_accented` (share of the Greek words needing an accent that have one), `max_non_alpha` share, `max_repeat` for repeated tokens, whether numbers and URLs must match; `script_ignore_shared` (the Greek share ignores words copied from the English side); `junk_tiers` (tiers checked for adult/spam and website boilerplate); `max_partial_ratio` (`null`: off); `max_oov`, `oov_min_words`, `vocab_corpora`, `vocab_min_count` for the word-list rule (`max_oov: null`: off) |
 | `langid` | 5. Language ID | `model` (`glotlid`, `openlid` or `lid176`); `reject_confidence`: a pair is removed when another language is the top label with at least this probability; `min_words` below which a side is not checked; `num_workers` (each holds a copy of the model; `null`: one per 3 GB of memory, at most one per CPU) |
 | `scoring` | 6. Adequacy scores | `tiers` to score (all four by default); Bicleaner model, command and arguments; LaBSE model, batch size and `labse_fp16` |
 | `quality` | 7. Quality cut | `min_bicleaner` and `min_labse`: one value per tier, `null` to skip a check; `max_pairs`: optional budget for the non-A tiers together; `temperature` for spreading that budget over corpora |
@@ -83,7 +83,7 @@ The thresholds are starting values. Tune the rule thresholds by reading the samp
 
 A pair survives the quality cut when both scores reach the thresholds of its tier. A corpus can replace its tier's Bicleaner threshold with `min_bicleaner` in `corpora.yaml`.
 
-`bicleaner_cmd` can point to another environment, for example `conda run -n bicleaner bicleaner-ai-classify`, since Bicleaner-AI needs TensorFlow. It is `null` in both configs: scoring uses LaBSE only and the quality cut skips the Bicleaner thresholds.
+`bicleaner_cmd` points to Bicleaner-AI in an env of its own, since it needs TensorFlow and numpy < 2 (install: `LOCAL.md`, step 2b). `my_config_tts.yaml` (and the `my_config_local.yaml` written from it) use `/data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify`; `my_config.yaml` (space) keeps `null`, because space cannot download the model. With `null`, scoring uses LaBSE only and the quality cut skips the Bicleaner thresholds.
 
 ### `set_args`: final data sets (plan section 4)
 
@@ -133,7 +133,7 @@ EUbookshop: {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.5}
 | `enabled` | no, default `True` | `False` keeps the entry but skips the corpus |
 | `note` | when disabled | Why the corpus is skipped |
 | `min_bicleaner` | no | Replaces the tier's `quality.min_bicleaner` for this corpus |
-| `cap` | no | Maximum pairs kept by the quality cut, best Bicleaner first |
+| `cap` | no | Maximum pairs kept by the quality cut, best Bicleaner first (no corpus sets one now) |
 
 **Order matters.** When the same pair appears in several corpora, dedup keeps the copy from the corpus listed first: by tier (A, A-, B, B'), then by position in the file. Human-translated corpora are therefore listed first.
 

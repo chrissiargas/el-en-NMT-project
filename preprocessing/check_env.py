@@ -38,7 +38,7 @@ PACKAGES = {'numpy': 'numpy', 'pandas': 'pandas', 'pyarrow': 'pyarrow', 'xxhash'
 
 ## Measured on the local runs: about 100-160 bytes per pair in each stage, and 8 stages are kept on disk.
 BYTES_PER_PAIR_ALL_STAGES = 1100
-DEDUP_BYTES_PER_PAIR = 65
+DEDUP_BYTES_PER_PAIR = 73  # 65 measured, plus 8 for the template hashes (dedup.max_per_template)
 GPU_BUSY_GB = 10
 
 
@@ -216,7 +216,19 @@ def check_models(conf, c: Checks):
 
     if s.bicleaner_cmd:
         program = shlex.split(s.bicleaner_cmd)[0]
-        c.report(shutil.which(program) is not None, f'Bicleaner command found: {program}')
+        found = shutil.which(program) is not None
+        c.report(found, f'Bicleaner command found: {program}' + ('' if found else ' (install it: see LOCAL.md)'))
+        if found:
+            try:
+                from preprocessing.scoring import bicleaner
+                scores = bicleaner(['The Commission approves the proposal for the budget.', 'The cat sleeps on the sofa.'],
+                                   ['Η Επιτροπή εγκρίνει την πρόταση για τον προϋπολογισμό.',
+                                    'Η Επιτροπή εγκρίνει την πρόταση για τον προϋπολογισμό.'], s)
+                c.report(bool(scores[0] > 0.5 and scores[1] < 0.5),
+                         f'Bicleaner {s.bicleaner_model} scores: translation {scores[0]:.2f}, unrelated pair {scores[1]:.2f}')
+            except Exception as error:  # noqa: BLE001
+                c.report(False, f'Bicleaner {s.bicleaner_model}: {type(error).__name__}: {error}. Run the command by '
+                                f'hand to see its output (LOCAL.md)')
     else:
         c.note('Bicleaner is off (scoring.bicleaner_cmd: null): the quality step cuts on LaBSE alone')
 

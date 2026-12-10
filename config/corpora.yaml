@@ -94,7 +94,7 @@ corpora:
   CCAligned:                      {version: v1, tier: B, domain: web}                    #  8,878,509; the noisiest crawl, listed last
 
   ## Tier B': film dialogue. Processed only when "B'" is in main_args.tiers.
-  OpenSubtitles:                  {version: v2024, tier: "B'", domain: subtitles, min_bicleaner: 0.8, cap: 2000000}  # 76,818,359
+  OpenSubtitles:                  {version: v2024, tier: "B'", domain: subtitles, min_bicleaner: 0.8}  # 76,818,359; every pair that passes is kept
 
   ## Not processed. Mirrors hold the same pairs as a corpus above, so filtering them adds nothing.
   ## Some OPUS listing rows have shifted columns (ELRC-EMEA shows 13.7M pairs: that is its Greek token count);

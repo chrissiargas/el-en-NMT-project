@@ -37,12 +37,18 @@ filter_args:
     fix_final_sigma: true
     strip_citations: true
     fix_enumerators: true
+    fix_pdf_glyphs: true
+    fix_punct_spacing: true
+    strip_list_markers: true
+    greek_question_mark: true
   decontaminate:
     ngram: 13
     min_words: 4
   dedup:
     loose: true
+    ignore_accents: true
     max_translations: 3
+    max_per_template: 10
   rules:
     min_words: 1
     max_words: 150
@@ -56,6 +62,24 @@ filter_args:
     max_repeat: 5
     match_numbers: true
     match_urls: true
+    script_ignore_shared: true
+    junk_tiers:
+    - A-
+    - B
+    - B'
+    max_partial_ratio: 1.5
+    max_oov: 0.3
+    oov_min_words: 5
+    vocab_corpora:
+    - Europarl
+    - TED2020
+    - SETIMES
+    - wikimedia
+    - QED
+    - GlobalVoices
+    - DGT
+    - ELRC-2711-EMEA
+    vocab_min_count: 3
   langid:
     model: glotlid
     reject_confidence: 0.8
@@ -68,7 +92,7 @@ filter_args:
     - B
     - B'
     bicleaner_model: bitextor/bicleaner-ai-full-en-el
-    bicleaner_cmd: null
+    bicleaner_cmd: /data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify
     bicleaner_args:
     - --scol
     - '1'
@@ -87,9 +111,9 @@ filter_args:
       B: 0.7
       B': 0.7
     min_labse:
-      A: 0.6
-      A-: 0.7
-      B: 0.7
+      A: 0.7
+      A-: 0.75
+      B: 0.75
       B': 0.7
     max_pairs: null
     temperature: 1.2

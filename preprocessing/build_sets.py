@@ -4,7 +4,9 @@ Every set stores both languages, so one build serves el->en and en->el; preproce
 the direction. Selection runs on the small numeric columns first and reads the text of chosen rows only.
 
 - bridge: `tier_a_share` random Tier A pairs plus the best-scoring A-/B pairs, both spread over corpora
-  by temperature. `is_clean` marks Tier A and pairs with Bicleaner >= `clean_bicleaner`, for the
+  by temperature. "Best-scoring" is taken within sentence-length bands (LENGTH_BANDS), so the chosen pairs
+  keep their corpus's mix of lengths: LaBSE scores short lines highest, and a plain top-k picked mostly
+  one-liners from OpenSubtitles and short lines from ParaCrawl. `is_clean` marks Tier A and pairs with Bicleaner >= `clean_bicleaner`, for the
   noisy-to-clean ending of stage 1.
 - sft: the human-translated `sft.corpora` plus the top `web_top_fraction` of each A-/B corpus, within the
   length window, where Bicleaner and LaBSE both pass; best Bicleaner first.
@@ -24,6 +26,7 @@ from preprocessing.sampling import allocate
 from preprocessing.shards import read_shard, write_json, write_shards
 
 META = ['corpus', 'tier', 'bicleaner', 'labse', 'el_words', 'en_words']
+LENGTH_BANDS = [0, 5, 10, 20, 40, np.inf]  # Greek words: 1-5, 6-10, 11-20, 21-40, more
 
 
 def load_meta(conf, corpus: str) -> pd.DataFrame:
@@ -50,9 +53,20 @@ def rank_column(conf) -> str:
     return 'bicleaner' if conf.filter_args.scoring.bicleaner_cmd else 'labse'
 
 
+def best_by_length(pool: pd.DataFrame, quota: int, by_score: str) -> pd.DataFrame:
+    """The best `quota` rows by `by_score`, taken in each length band in proportion to the band's size."""
+    band = pd.cut(pool['el_words'], LENGTH_BANDS, labels=False, include_lowest=True)
+    sizes = band.value_counts()
+    exact = sizes / sizes.sum() * quota
+    shares = np.floor(exact).astype(int)
+    shares[(exact - shares).sort_values(ascending=False).index[:quota - shares.sum()]] += 1  # largest remainders
+    return pd.concat([pool[band == b].sort_values(by_score, ascending=False, kind='stable').head(n)
+                      for b, n in shares.items() if n])
+
+
 def take(pools: Dict[str, pd.DataFrame], total: int, temperature: float, by_score: Optional[str],
          seed: int) -> pd.DataFrame:
-    """Spread `total` over the corpora; within one, the best rows by the `by_score` column, or random rows."""
+    """Spread `total` over the corpora; within one, the best rows by `by_score` per length band, or random rows."""
     quotas = allocate({c: len(p) for c, p in pools.items()}, total, temperature)
     picked = []
     for corpus, quota in quotas.items():
@@ -60,7 +74,7 @@ def take(pools: Dict[str, pd.DataFrame], total: int, temperature: float, by_scor
         if not quota:
             continue
         if by_score:
-            picked.append(pool.sort_values(by_score, ascending=False, kind='stable').head(quota))
+            picked.append(best_by_length(pool, quota, by_score))
         else:
             picked.append(pool.sample(n=quota, random_state=seed))
     return pd.concat(picked) if picked else pd.DataFrame(columns=META + ['shard', 'row'])

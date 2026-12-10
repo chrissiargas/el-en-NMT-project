@@ -9,19 +9,24 @@ Bicleaner-AI needs TensorFlow, so it runs as a subprocess and may live in anothe
 (`bicleaner_cmd: 'conda run -n bicleaner bicleaner-ai-classify'`). The en-el model takes English in the
 first column and Greek in the second. With `bicleaner_cmd: null` only LaBSE runs and `bicleaner` stays NaN,
 for machines where TensorFlow cannot use the GPUs; the quality step then cuts on LaBSE alone.
+
+Switching Bicleaner on after a LaBSE-only run keeps the LaBSE column: a shard whose old output was written by
+the LaBSE-only scorer from the same input shard reuses that column, and only Bicleaner runs on it.
 """
+import copy
 import multiprocessing as mp
 import os
 import shlex
 import subprocess
 import tempfile
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
 from nmt_utils.environment import gpu_devices
-from preprocessing.shards import Step, keep_all, run_stage
+from preprocessing import paths
+from preprocessing.shards import Step, fingerprint, keep_all, read_shard, run_stage, shard_fingerprint, written_with
 
 _MODEL_CACHE: Dict[str, object] = {}
 
@@ -67,9 +72,10 @@ def bicleaner(en: List[str], el: List[str], args) -> np.ndarray:
 
 
 class Scorer(Step):
-    def __init__(self, args, active: bool):
+    def __init__(self, args, active: bool, labse_from: Optional[str] = None):
         self.a = args
         self.active = active
+        self.labse_from = labse_from  # an old output shard with valid LaBSE scores for this input; not in state()
 
     def state(self):
         # Only what changes the scores: a new batch size or Bicleaner env must not throw away GPU hours.
@@ -83,7 +89,11 @@ class Scorer(Step):
             return df, keep_all(len(df))
 
         en, el = df['en'].tolist(), df['el'].tolist()
-        df['labse'] = labse(en, el, self.a.labse_model, self.a.labse_batch_size, self.a.labse_fp16)
+        old = read_shard(self.labse_from, columns=['el', 'labse']) if self.labse_from else None
+        if old is not None and len(old) == len(df) and old['el'].tolist() == el:
+            df['labse'] = old['labse'].to_numpy()
+        else:
+            df['labse'] = labse(en, el, self.a.labse_model, self.a.labse_batch_size, self.a.labse_fp16)
 
         if self.a.bicleaner_cmd:
             import torch
@@ -92,6 +102,15 @@ class Scorer(Step):
         else:
             df['bicleaner'] = np.full(len(df), np.nan, dtype=np.float32)
         return df, keep_all(len(df))
+
+
+def labse_source(args, src: str, dst: str) -> Optional[str]:
+    """`dst` when it holds LaBSE scores of the input `src` from a LaBSE-only run with the same LaBSE settings."""
+    if not args.bicleaner_cmd:
+        return None
+    labse_only = copy.copy(args)
+    labse_only.bicleaner_cmd = None
+    return dst if written_with(dst, fingerprint(Scorer(labse_only, True).fingerprint(), shard_fingerprint(src))) else None
 
 
 def run(conf, corpora, overwrite: bool = False):
@@ -112,7 +131,11 @@ def run(conf, corpora, overwrite: bool = False):
     for gpu in gpus:
         queue.put(gpu)
 
-    stats.update(run_stage(conf, 'score', 'langid', active, lambda corpus, i, src: Scorer(args, True),
+    def scorer(corpus, i, src):
+        dst = os.path.join(paths.stage_dir(conf, 'score', corpus), os.path.basename(src))
+        return Scorer(args, True, None if overwrite else labse_source(args, src, dst))
+
+    stats.update(run_stage(conf, 'score', 'langid', active, scorer,
                            overwrite=overwrite, num_workers=len(gpus),
                            mp_context=context, initializer=init_gpu, initargs=(queue,)))
     return stats

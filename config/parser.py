@@ -156,13 +156,17 @@ class Parser:
         self.filter_args.samples = f['samples']
         self.filter_args.holdout = section(f['holdout'], ['corpora', 'size', 'block_size'], 'filter_args.holdout')
         self.filter_args.normalize = section(f['normalize'], [
-            'fix_spacing_tonos', 'fix_homoglyphs', 'fix_final_sigma', 'strip_citations', 'fix_enumerators'
+            'fix_spacing_tonos', 'fix_homoglyphs', 'fix_final_sigma', 'strip_citations', 'fix_enumerators',
+            'fix_pdf_glyphs', 'fix_punct_spacing', 'strip_list_markers', 'greek_question_mark'
         ], 'filter_args.normalize')
         self.filter_args.decontaminate = section(f['decontaminate'], ['ngram', 'min_words'], 'filter_args.decontaminate')
-        self.filter_args.dedup = section(f['dedup'], ['loose', 'max_translations'], 'filter_args.dedup')
+        self.filter_args.dedup = section(f['dedup'], ['loose', 'ignore_accents', 'max_translations', 'max_per_template'],
+                                         'filter_args.dedup')
         self.filter_args.rules = section(f['rules'], [
             'min_words', 'max_words', 'max_word_chars', 'min_char_ratio', 'max_char_ratio', 'min_greek', 'min_latin',
-            'min_accented', 'max_non_alpha', 'max_repeat', 'match_numbers', 'match_urls'
+            'min_accented', 'max_non_alpha', 'max_repeat', 'match_numbers', 'match_urls',
+            'script_ignore_shared', 'junk_tiers', 'max_partial_ratio',
+            'max_oov', 'oov_min_words', 'vocab_corpora', 'vocab_min_count'
         ], 'filter_args.rules')
         self.filter_args.langid = section(f['langid'], ['model', 'reject_confidence', 'min_words', 'num_workers'], 'filter_args.langid')
         self.filter_args.scoring = section(f['scoring'], [

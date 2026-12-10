@@ -30,8 +30,14 @@ WHITESPACE = re.compile(r'\s+')
 # Footnote markers and Wikipedia maintenance tags: "[12]", "[citation needed]". The two sides of a translated
 # article number their references differently, so the markers are noise for translation.
 CITATION = re.compile(r'\[\s*(?:\d{1,3}|citation needed|better source needed|clarification needed|'
-                      r'εκκρεμεί παραπομπή|χρειάζεται παραπομπή)\s*\]', re.IGNORECASE)
+                      r'εκκρεμεί παραπομπή|χρειάζεται παραπομπή|παραπομπή απαιτείται|απαιτείται παραπομπή)\s*\]',
+                      re.IGNORECASE)
 SPACE_BEFORE_PUNCT = re.compile(r'\s+([,.;:!?])')
+# Tokenized text ("τράπεζες , καθώς", "( 1 )", ECB): no space before closing punctuation or after opening.
+SPACE_BEFORE_CLOSING = re.compile(r'(?<=\S)\s+([,.;:!?%)\]}»”])')
+SPACE_AFTER_OPENING = re.compile(r'([(\[{«“])\s+(?=\S)')
+# A list marker or dialogue dash at the start of a line: "• στοματικά έλκη", "- Come along".
+LIST_MARKER = re.compile(r'^\s*(?:[•·▪▫►▸●○◦■□➢➤✓✔*]+|[-–—](?=\s))\s*')
 
 # "΄Αρθρο" -> "Άρθρο": a spacing tonos or acute typed before a word-initial capital vowel.
 SPACING_TONOS = re.compile(r'(?<!\w)[΄´]([ΑΕΗΙΟΥΩ])')
@@ -48,6 +54,14 @@ LEADING_DIGIT = re.compile(r'\(?\d')
 
 GREEK_WORD = re.compile(f'[{GREEK_LETTERS}]+')
 APOSTROPHES = "'’ʼ"
+
+# PDF extraction with a broken font map writes π as "pi" ("piου", "αpiό") and β as the German ß ("Συμßούλιο").
+# Fixed only when touching a Greek letter, so Latin "pi" and German text are left alone.
+PDF_PI = re.compile(f'(?<=[{GREEK_LETTERS}])pi|pi(?=[{GREEK_LETTERS}])')
+PDF_BETA = re.compile(f'(?<=[{GREEK_LETTERS}])ß|ß(?=[{GREEK_LETTERS}])')
+# The Latin question mark on the Greek side, where Greek writes ";". Only at the end of a clause, so a URL
+# query ("?id=3") is kept.
+LATIN_QUESTION = re.compile(r'(?<=[^\s?])\?(?=$|[\s»"”’)\]])')
 
 
 def fix_homoglyphs(text: str, lang: Optional[str] = None) -> str:
@@ -98,12 +112,36 @@ def fix_final_sigma(text: str) -> str:
     return GREEK_WORD.sub(fix, text)
 
 
+def fix_pdf_glyphs(text: str) -> str:
+    """Broken PDF fonts: "piου" -> "που", "Συμßούλιο" -> "Συμβούλιο"."""
+    if 'pi' in text:
+        text = PDF_PI.sub('π', text)
+    if 'ß' in text:
+        text = PDF_BETA.sub('β', text)
+    return text
+
+
+def fix_punct_spacing(text: str) -> str:
+    """Tokenized text: ( επιτόκια , καθώς ( 1 ) . ) -> (επιτόκια, καθώς (1).)"""
+    return SPACE_AFTER_OPENING.sub(r'\1', SPACE_BEFORE_CLOSING.sub(r'\1', text))
+
+
+def strip_list_marker(text: str) -> str:
+    """Drop a leading bullet or dialogue dash; keep the text when nothing else is left."""
+    stripped = LIST_MARKER.sub('', text, count=1)
+    return stripped if stripped else text
+
+
 def normalize(text: str,
               lang: Optional[str] = None,
               spacing_tonos: bool = True,
               homoglyphs: bool = True,
               final_sigma: bool = True,
-              citations: bool = True) -> str:
+              citations: bool = True,
+              pdf_glyphs: bool = True,
+              punct_spacing: bool = True,
+              list_markers: bool = True,
+              greek_question_mark: bool = True) -> str:
     if not text:
         return ''
 
@@ -116,6 +154,8 @@ def normalize(text: str,
         if stripped != text:  # "team [1], but" -> "team, but"
             text = SPACE_BEFORE_PUNCT.sub(r'\1', stripped)
 
+    if pdf_glyphs:
+        text = fix_pdf_glyphs(text)  # before the homoglyph fix, which would turn "pi" into Greek "ρi"
     if spacing_tonos:
         text = SPACING_TONOS.sub(lambda m: TONOS_CAPITALS[m.group(1)], text)
     if homoglyphs:
@@ -123,7 +163,14 @@ def normalize(text: str,
     if final_sigma:
         text = fix_final_sigma(text)
 
-    return WHITESPACE.sub(' ', text).strip()
+    text = WHITESPACE.sub(' ', text).strip()
+    if punct_spacing:
+        text = fix_punct_spacing(text)
+    if list_markers:
+        text = strip_list_marker(text)
+    if greek_question_mark and lang == 'el' and '?' in text:
+        text = LATIN_QUESTION.sub(';', text)
+    return text
 
 
 def strip_one_sided_enumerator(el: str, en: str) -> Tuple[str, str]:
@@ -142,13 +189,17 @@ def strip_one_sided_enumerator(el: str, en: str) -> Tuple[str, str]:
 
 class Normalizer(Step):
     """Pipeline step: normalize both sides and drop pairs left with an empty side."""
-    version = 3
+    version = 4
 
     def __init__(self, args):
         self.kwargs = dict(spacing_tonos=args.fix_spacing_tonos,
                            homoglyphs=args.fix_homoglyphs,
                            final_sigma=args.fix_final_sigma,
-                           citations=args.strip_citations)
+                           citations=args.strip_citations,
+                           pdf_glyphs=args.fix_pdf_glyphs,
+                           punct_spacing=args.fix_punct_spacing,
+                           list_markers=args.strip_list_markers,
+                           greek_question_mark=args.greek_question_mark)
         self.enumerators = args.fix_enumerators
 
     def state(self):
@@ -178,7 +229,9 @@ if __name__ == "__main__":
                      'Ο αριθμοσ των ατομων σ\' αυτή την πολη', 'βλ. σσ. 12-14 &amp; <b>Πίνακας</b>',
                      'The Οlympic Games​ took place in Athens;',
                      'Έφυγε το 1579 [1], όπως γράφει.[12][citation needed] Μετά γύρισε. [3]',
-                     'ΣΥΝ∆ΡΟΜΗ ∆ΙΚΗΓΟΡΟΥ: ∆x = 5']:
+                     'ΣΥΝ∆ΡΟΜΗ ∆ΙΚΗΓΟΡΟΥ: ∆x = 5',
+                     'Σε piοινικέ υpiοθέσει, το Συμßούλιο ενέκρινε ( 1 ) τα επιτόκια , καθώς .',
+                     '• στοματικά έλκη', '- Πού πας?', 'Δες το http://a.gr/x?id=3 τώρα', 'Κύπελλο: 2016-[ παραπομπή απαιτείται ]17']:
         print(repr(sentence), '->', repr(normalize(sentence, 'en' if sentence.startswith('The') else 'el')))
     for pair in [('52. σημειώνει ότι', 'Notes that'), ('Κάθε Κράτος μπορεί', '1. Each State may'),
                  ('3. Τρίτο', '3. Third'), ('3. Τρίτο', '4 people'), ('1984. Ο Όργουελ', 'Orwell')]:

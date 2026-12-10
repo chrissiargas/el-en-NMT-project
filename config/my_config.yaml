@@ -30,6 +30,10 @@ filter_args:
     fix_final_sigma: True
     strip_citations: True          # footnote markers such as "[12]" and "[citation needed]"
     fix_enumerators: True          # drop a paragraph number that only one side starts with ("52. σημειώνει" / "Notes")
+    fix_pdf_glyphs: True           # broken PDF fonts: "piου" -> "που", "Συμßούλιο" -> "Συμβούλιο" (next to Greek letters only)
+    fix_punct_spacing: True        # tokenized text: "επιτόκια , καθώς ( 1 )" -> "επιτόκια, καθώς (1)"
+    strip_list_markers: True       # a leading bullet or dialogue dash: "• έλκη", "- Come along"
+    greek_question_mark: True      # "?" at the end of a Greek clause -> ";"
   ## Step 1b: remove eval sentences from training (needs normalized text, so it runs after step 2)
   decontaminate:
     ngram: 13
@@ -37,7 +41,9 @@ filter_args:
   ## Step 3
   dedup:
     loose: True                    # pairs that differ only in case or punctuation are duplicates
+    ignore_accents: True           # ... or only in Greek accents ("Ναι" = "Ναί")
     max_translations: 3            # per identical el sentence and per identical en sentence
+    max_per_template: 10           # pairs per Greek line with numbers, Latin words and accents masked; null: off
   ## Step 4
   rules:
     min_words: 1
@@ -52,6 +58,13 @@ filter_args:
     max_repeat: 5                  # same token this many times in a row
     match_numbers: True            # a number may be a word on the other side: "3" = "three" = "τρεις"
     match_urls: True
+    script_ignore_shared: True     # min_greek ignores words copied from the English side ("Σκηνοθέτης: Chuck Sheetz")
+    junk_tiers: ['A-', 'B', "B'"]  # tiers checked for adult/spam and website boilerplate (English side)
+    max_partial_ratio: 1.5         # one side has more sentences and is this much longer than usual: partial translation; null: off
+    max_oov: 0.3                   # share of a side's words (4+ letters) missing from the word lists; null: off
+    oov_min_words: 5               # sides with fewer counted words are not checked
+    vocab_corpora: ['Europarl', 'TED2020', 'SETIMES', 'wikimedia', 'QED', 'GlobalVoices', 'DGT', 'ELRC-2711-EMEA']
+    vocab_min_count: 3             # a word enters the lists after this many occurrences in vocab_corpora
   ## Step 5
   langid:
     model: 'glotlid'               # glotlid | openlid | lid176
@@ -71,7 +84,7 @@ filter_args:
   ## These are starting values: tune them with `python preprocessing/report.py bands`.
   quality:
     min_bicleaner: {'A': 0.5, 'A-': 0.7, 'B': 0.7, "B'": 0.7}
-    min_labse: {'A': 0.6, 'A-': 0.7, 'B': 0.7, "B'": 0.7}
+    min_labse: {'A': 0.7, 'A-': 0.75, 'B': 0.75, "B'": 0.7}   # read from the score bands, Dec 2026
     max_pairs: null                # optional budget for the non-A tiers together, best Bicleaner first
     temperature: 1.2               # spreads that budget so no single crawl dominates
 

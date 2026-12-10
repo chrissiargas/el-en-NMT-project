@@ -5,8 +5,8 @@ A pair is kept when its Bicleaner-AI score and its LaBSE score both reach the th
 `min_bicleaner` in config/corpora.yaml (EUbookshop). Both scorers must agree because they fail on different
 pairs.
 
-Two optional size limits follow, and both keep the best Bicleaner scores: the `cap` of a corpus
-(OpenSubtitles), and `quality.max_pairs`, a budget for the non-A tiers together that is spread over corpora by
+Two optional size limits follow, and both keep the best Bicleaner scores: the `cap` of a corpus (none
+sets one now), and `quality.max_pairs`, a budget for the non-A tiers together that is spread over corpora by
 temperature so that no single crawl dominates.
 
 When Bicleaner is switched off (`scoring.bicleaner_cmd: null`) its thresholds are skipped and LaBSE ranks.

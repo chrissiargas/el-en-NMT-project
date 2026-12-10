@@ -9,12 +9,12 @@ What the machine needs:
 | --- | --- | --- |
 | disk | about 300 GB free in one folder (`$D` below) | 19 GB of OPUS archives, then every stage of 233M pairs |
 | memory | 20 GB free | dedup holds every pair's hashes: about 14 GB at its peak |
-| GPU | one or more free NVIDIA GPUs, 8 GB or more | LaBSE scoring, one worker per GPU (one RTX 2080 Ti: about a day) |
+| GPU | one or more free NVIDIA GPUs, 8 GB or more | LaBSE and Bicleaner-AI scoring, one worker per GPU |
 | CPUs | as many as possible | used automatically, limited to one process per 1.5 GB of memory |
 | network | opus.nlpl.eu, object.pouta.csc.fi, huggingface.co, github.com, dl.fbaipublicfiles.com | downloads |
 
-It takes about 1.5–2 days: under an hour of downloads, several hours of CPU steps, about a day of scoring.
-Each command below is one line.
+It takes under an hour of downloads, several hours of CPU steps, then scoring: LaBSE took 7.6 hours on two
+RTX 3090s; Bicleaner-AI's speed has not been measured yet and will add to that. Each command below is one line.
 
 ## 1. Code
 
@@ -47,6 +47,28 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 - **Older driver:** pick the matching CUDA build at https://pytorch.org/get-started/locally/, install torch
   from it, then run the second half of the line above.
 
+## 2b. Bicleaner-AI env (once per machine family)
+
+Bicleaner-AI, the second quality score, needs TensorFlow and numpy < 2, so it lives in an env of its own; the
+pipeline calls its command as a subprocess (`filter_args.scoring.bicleaner_cmd`). On the lab servers put it on
+the shared disk, where every machine finds it at the path the config names:
+```bash
+conda create -p /data-sinno/c.siargkas/envs/bicleaner python=3.11 -y
+```
+```bash
+/data-sinno/c.siargkas/envs/bicleaner/bin/pip install --no-cache-dir "bicleaner-ai==3.6" "tensorflow[and-cuda]>=2.16,<2.21"
+```
+(TensorFlow's CUDA libraries need driver 525 or newer.) Test it on two pairs; the first run downloads the en-el
+model (about 1 GB) into the shared Hugging Face cache:
+```bash
+printf 'The cat sleeps on the sofa.\tΗ γάτα κοιμάται στον καναπέ.\nThe cat sleeps on the sofa.\tΗ Επιτροπή ενέκρινε τον προϋπολογισμό.\n' | HF_HOME=/data-sinno/c.siargkas/datasets/el-en-nmt/huggingface /data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify --scol 1 --tcol 2 --disable_hardrules - - bitextor/bicleaner-ai-full-en-el
+```
+It prints both lines with a score added: high (near 1) for the first, low for the second. To run without
+Bicleaner, set `filter_args.scoring.bicleaner_cmd: null`: the quality cut then uses LaBSE alone.
+
+Licenses: Bicleaner-AI is GPL-3.0 and its en-el model CC BY-SA 4.0. Both allow research and commercial use;
+the model is only used to filter.
+
 ## 3. Config for this machine
 
 The data folder, `$D`, needs about 300 GB free. On the lab server use the shared disk: GlotLID and LaBSE are
@@ -62,8 +84,8 @@ python -c "import yaml, sys; D = sys.argv[1].rstrip('/'); assert D.startswith('/
 ```
 The first value is the data folder (`$D`), the second the GPU numbers, as `nvidia-smi` numbers them. The folder
 is written out because `$D` is empty in a new terminal: the GPU list would then be taken for the folder.
-Every other setting is the same as on the other machines: all 75 enabled corpora (OpenSubtitles included),
-LaBSE only (Bicleaner off), the same thresholds. The file holds this machine's paths and GPUs, so git ignores
+Every other setting is the same as on the other machines: all 75 enabled corpora (OpenSubtitles included,
+with no cap), LaBSE and Bicleaner-AI (`bicleaner_cmd` points at the env of step 2b), the same thresholds. The file holds this machine's paths and GPUs, so git ignores
 it. If the free GPUs change, edit `data_args.gpus` in it, then resume (step 6).
 
 Run one job per data folder at a time: two machines writing the same `$D` would overwrite each other's
@@ -100,6 +122,12 @@ nohup python preprocessing/run_all.py --config config/my_config_local.yaml --unt
   place of `>`, and it continues where it stopped.
 - Leave the GPU to it while it scores.
 
+**Re-filtering after the rules change.** Run the same command. The downloads, test sets and held-out sets are
+reused; every step whose code or settings changed runs again, with all the steps after it (each shard
+records a fingerprint of the step that wrote it). After the December 2026 changes to normalize, dedup, rules,
+scoring and the sets, that is every step from normalize on, including scoring. Nothing needs deleting first:
+the old outputs are overwritten.
+
 ## 7. Monitor
 
 ```bash
@@ -126,7 +154,7 @@ pkill -f preprocessing/run_all.py
 
 The filtered corpus is `$D/el-en/stages/quality/{corpus}/part-*.parquet`: every pair that passed all steps,
 with columns `el`, `en`, `corpus`, `tier`, `doc_id`, `line_id` (position in the OPUS archive), `el_words`,
-`en_words`, `lid_el`, `lid_en`, `labse`.
+`en_words`, `lid_el`, `lid_en`, `labse`, `bicleaner`.
 
 Statistics and figures of the whole run, written to `.../el-en/reports/results/` (a few minutes; needs
 `pip install matplotlib`): `summary.md` with the headline numbers and tables per tier, domain and corpus, CSV
@@ -142,13 +170,14 @@ python preprocessing/report.py table --config config/my_config_local.yaml
 ```bash
 python preprocessing/report.py inspect --config config/my_config_local.yaml --stage rules --corpus HPLT --reason numbers -n 20
 ```
-How many pairs fall in each LaBSE score band, with examples:
+How many pairs fall in each score band, with examples (`--column bicleaner` for Bicleaner):
 ```bash
 python preprocessing/report.py bands --config config/my_config_local.yaml --corpus HPLT --column labse --edges 0.6 0.7 0.8
 ```
-The thresholds in `filter_args.quality.min_labse` are untuned starting values (0.6 for tier A, 0.7 for the
-others). Change them in `config/my_config_local.yaml`, then apply them. This takes minutes, because the
-scores are kept:
+A pair is kept when both scores reach its tier's thresholds. `filter_args.quality.min_labse` was set from the
+first run's score bands (A 0.7, A- 0.75, B 0.75, B' 0.7); `min_bicleaner` (A 0.5, others 0.7, OpenSubtitles
+0.8) is still a starting value: read the Bicleaner bands before trusting it. Change them in
+`config/my_config_local.yaml`, then apply them. This takes minutes, because the scores are kept:
 ```bash
 python preprocessing/run_all.py --config config/my_config_local.yaml --from pipeline --until pipeline --steps quality sets report
 ```
@@ -167,5 +196,7 @@ packs them into `$D/el-en/export/` (`MANIFEST.md` there says how to unpack).
 | check: `GPU n ...: in use by another job` | another job holds that GPU: leave it out of `data_args.gpus` (step 3). Ask before stopping anything that is not yours |
 | `Killed`, `Bus error` or a dead worker in dedup or langid | memory: close other programs, or set `data_args.num_workers: 6` and `filter_args.langid.num_workers: 3`, then resume. If dedup itself runs out, leave OpenSubtitles out (see above) |
 | `CUDA out of memory` in score | lower `filter_args.scoring.labse_batch_size` (512 -> 256), then resume |
+| check: `FAIL  Bicleaner command found` | the env of step 2b is missing on this machine, or `bicleaner_cmd` names another path |
+| check: `FAIL  Bicleaner ...`, or score stops with `CalledProcessError` | run the test command of step 2b by hand to see Bicleaner's own error. Out of GPU memory: lower `--batch_size` in `bicleaner_args` (128 -> 64) |
 | `[raw] FAILED <corpus>` and the run stops after download | a network error survived 3 tries: run the same command again |
 | a Python traceback | send me the traceback with the 20 lines above it |

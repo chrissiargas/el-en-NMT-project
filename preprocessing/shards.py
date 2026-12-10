@@ -203,6 +203,11 @@ def _is_done(dst: str, signature: str) -> bool:
     return os.path.exists(dst) and stats is not None and stats.get('fingerprint') == signature
 
 
+def written_with(dst: str, signature: str) -> bool:
+    """True when the shard `dst` exists and was written with `signature` (a step fingerprint plus its input's)."""
+    return _is_done(dst, signature)
+
+
 def finalize(conf, stage: str, corpus: str):
     """Merge the per-shard stats and samples of one corpus."""
     folder = paths.stage_dir(conf, stage, corpus)
