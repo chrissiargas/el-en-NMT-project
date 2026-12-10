@@ -39,7 +39,7 @@ To add an option, add it to `parser.py` (the key list of its section) **and** to
 
 ## Paths
 
-Relative paths are joined under your home directory, and absolute paths are kept as they are. This applies to `tmpdir`, `hf_cache`, `dataset_path`, `results_path` and `checkpoint_path`. `my_config.yaml` points to the space notebooks (`/data/sdp-asr-segr/common/csiargka/...`, see `SPACE.md`). `my_config_tts.yaml` has the same settings with local paths: use it for the TTS pipeline and for the results copied back from space.
+Relative paths are joined under your home directory, and absolute paths are kept as they are. This applies to `tmpdir`, `hf_cache`, `dataset_path`, `results_path` and `checkpoint_path`. `my_config.yaml` points to the space notebooks (`/data/sdp-asr-segr/common/csiargka/...`, see `SPACE.md`). `my_config_lab.yaml` has the same settings with local paths: use it for the TTS pipeline and for the results copied back from space.
 
 All data lives under `{dataset_path}/{pair}/`; `preprocessing/paths.py` describes the layout.
 
@@ -83,7 +83,7 @@ The thresholds are starting values. Tune the rule thresholds by reading the samp
 
 A pair survives the quality cut when both scores reach the thresholds of its tier. A corpus can replace its tier's Bicleaner threshold with `min_bicleaner` in `corpora.yaml`.
 
-`bicleaner_cmd` points to Bicleaner-AI in an env of its own, since it needs TensorFlow and numpy < 2 (install: `LOCAL.md`, step 2b). `my_config_tts.yaml` (and the `my_config_local.yaml` written from it) use `/data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify`; `my_config.yaml` (space) keeps `null`, because space cannot download the model. With `null`, scoring uses LaBSE only and the quality cut skips the Bicleaner thresholds.
+`bicleaner_cmd` points to Bicleaner-AI in an env of its own, since it needs TensorFlow and numpy < 2 (install: `LOCAL.md`, step 2b). `my_config_lab.yaml` (and the `my_config_local.yaml` written from it) use `/data-sinno/c.siargkas/envs/bicleaner/bin/bicleaner-ai-classify`; `my_config.yaml` (space) keeps `null`, because space cannot download the model. With `null`, scoring uses LaBSE only and the quality cut skips the Bicleaner thresholds.
 
 ### `set_args`: final data sets (plan section 4)
 
@@ -115,7 +115,7 @@ A pair survives the quality cut when both scores reach the thresholds of its tie
 | `corpora` | OPUS corpora to take Greek sentences from |
 | `min_words` | Shortest sentence to keep, counting words and numbers. There is no upper limit. |
 
-`my_config_tts.yaml` is the same config with its own data folder; pass it with `--config`. See "Greek text for TTS" in `preprocessing/README.md`.
+The TTS side task reads its `tts_args` from `my_config_lab.yaml`; pass it with `--config`. See "Greek text for TTS" in `preprocessing/README.md`.
 
 ## `corpora.yaml`: corpus registry
 

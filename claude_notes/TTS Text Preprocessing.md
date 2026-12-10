@@ -1,9 +1,9 @@
 # Greek Text Preprocessing for TTS
 
-Corpora: TED2020, SETIMES, QED, wikimedia and WikiMatrix, from OPUS (el-en). Code: `preprocessing/tts.py`, config: `config/my_config_tts.yaml`.
+Corpora: TED2020, SETIMES, QED, wikimedia and WikiMatrix, from OPUS (el-en). Code: `preprocessing/tts.py`, config: `config/my_config_lab.yaml`.
 
 ```bash
-python preprocessing/tts.py --config config/my_config_tts.yaml
+python preprocessing/tts.py --config config/my_config_lab.yaml
 ```
 
 The pipeline is separate from the NMT filtering and runs on CPUs only (about 2 minutes). It reads the raw OPUS stage (`stages/raw`) and writes its own stages (`stages/tts_clean`, `stages/tts_dedup`) and the tables in `tts/`, so it never changes the NMT stages. It shares the NMT pipeline's normalizer (steps 3–6).

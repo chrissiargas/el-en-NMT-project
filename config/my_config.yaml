@@ -1,5 +1,5 @@
-## The space GPU notebooks (SPACE.md). For the local workstation use config/my_config_tts.yaml, which differs
-## only in data_args and in the results/checkpoint paths.
+## The space GPU notebooks (SPACE.md). For the lab servers use config/my_config_lab.yaml (LOCAL.md), which differs
+## only in data_args, the results/checkpoint paths and scoring.bicleaner_cmd.
 data_args:
   tmpdir: "/data/sdp-asr-segr/common/csiargka/tmp/el-en-nmt"
   hf_cache: "/data/sdp-asr-segr/common/csiargka/hf"            # shared HF cache; the Hub is offline on space

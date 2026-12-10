@@ -177,12 +177,12 @@ Pass it to `shards.run_stage(conf, stage, src_stage, corpora, make_fn)`, which r
 
 ## Greek text for TTS
 
-`tts.py` is a separate, CPU-only pipeline that takes Greek sentences from `tts_args.corpora` for a text-to-speech task. It does not touch the NMT stages; it reads `stages/raw` and writes `stages/tts_clean`, `stages/tts_dedup` and `tts/`. `config/my_config_tts.yaml` points it at its own data folder.
+`tts.py` is a separate, CPU-only pipeline that takes Greek sentences from `tts_args.corpora` for a text-to-speech task. It does not touch the NMT stages; it reads `stages/raw` and writes `stages/tts_clean`, `stages/tts_dedup` and `tts/`. `config/my_config_lab.yaml` points it at its own data folder.
 
 ```bash
-python constructors/opus.py --config config/my_config_tts.yaml --corpora TED2020 SETIMES QED wikimedia WikiMatrix
-python preprocessing/tts.py --config config/my_config_tts.yaml --steps all
-python preprocessing/report.py inspect --config config/my_config_tts.yaml --stage tts_clean --corpus QED --reason stress
+python constructors/opus.py --config config/my_config_lab.yaml --corpora TED2020 SETIMES QED wikimedia WikiMatrix
+python preprocessing/tts.py --config config/my_config_lab.yaml --steps all
+python preprocessing/report.py inspect --config config/my_config_lab.yaml --stage tts_clean --corpus QED --reason stress
 ```
 
 | Step | What it does | Removal reasons |

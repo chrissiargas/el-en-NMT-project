@@ -41,7 +41,7 @@ curl -s -r 0-299 <url> | grep -o "get[A-Za-z]*(){return '[^']*'"
 The run needs OPUS (19 GB of archives) and the two models (2.7 GB), so it can only run on space from a
 notebook whose IP the filter has registered. Otherwise those files have to be copied into
 `$B/cache/datasets/el-en-nmt/el-en/downloads/` and `$B/hf/hub` by hand. The local machine reaches all of
-them, so the same run works there: `python preprocessing/run_all.py --config config/my_config_tts.yaml`.
+them, so the same run works there: `python preprocessing/run_all.py --config config/my_config_lab.yaml`.
 
 ## 0. Before the first run: push the code
 
@@ -214,24 +214,24 @@ cd $NREPO && python preprocessing/run_all.py --from export --export_stages quali
 
 ## 8. Use the results locally
 
-`config/my_config_tts.yaml` is the local config: same settings, local paths. Unpack everything into its
+`config/my_config_lab.yaml` is the local config: same settings, local paths. Unpack everything into its
 `dataset_path`. Paths inside the archives start with `el-en/`, so this rebuilds the layout the code reads:
 ```bash
 cd <folder with the downloaded files> && sha256sum -c SHA256SUMS && D=/data-sinno/c.siargkas/datasets/el-en-nmt && tar -xzf el-en-summary.tar.gz -C $D && for f in */*.tar; do tar -xf $f -C $D; done
 ```
 ```bash
-python preprocessing/report.py table --config config/my_config_tts.yaml
+python preprocessing/report.py table --config config/my_config_lab.yaml
 ```
 ```bash
-python preprocessing/report.py inspect --config config/my_config_tts.yaml --stage rules --corpus HPLT --reason numbers -n 20
+python preprocessing/report.py inspect --config config/my_config_lab.yaml --stage rules --corpus HPLT --reason numbers -n 20
 ```
 ```bash
-python preprocessing/report.py bands --config config/my_config_tts.yaml --corpus HPLT --edges 0.6 0.7 0.8
+python preprocessing/report.py bands --config config/my_config_lab.yaml --corpus HPLT --edges 0.6 0.7 0.8
 ```
 `bands` works from the summary alone: without the score shards it reads `reports/score_distribution.csv` and
 `reports/score_band_samples.parquet`. With the score tars unpacked, new thresholds can be applied locally:
 ```bash
-python preprocessing/pipeline.py --config config/my_config_tts.yaml --steps quality sets report
+python preprocessing/pipeline.py --config config/my_config_lab.yaml --steps quality sets report
 ```
 Read the filtered pairs with pandas:
 ```python

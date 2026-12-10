@@ -8,7 +8,7 @@ Greek↔English MT research code. The plan (`claude_notes/Greek–English NMT Pr
 
 The immediate goal is to filter every OPUS el-en corpus and keep only the good pairs. That output is `stages/quality/`.
 
-Code is developed locally in PyCharm and run on a remote GPU machine. `space-instructions.md` describes the current one ("space": no direct access, offline Hugging Face Hub, 2 GPUs per notebook, Python 3.12 with numpy 2); `SPACE.md` is the runbook for the data run there. `config/my_config.yaml` has the space paths; `config/my_config_tts.yaml` has the same settings with local paths (TTS, and the results copied back). There is no test suite or linter.
+Code is developed locally in PyCharm. The data run happens on the lab servers (kronos), whose data disk `/data-sinno` is shared with the workstation; `LOCAL.md` is its runbook. `config/my_config_lab.yaml` is the lab config (paths on `/data-sinno`), and `config/my_config_local.yaml` is written from it per machine (the GPUs to use). The space GPU notebooks (`space-instructions.md`, `SPACE.md`, `config/my_config.yaml`) cannot download OPUS or Hugging Face models, so they are not used for the data run. There is no test suite or linter.
 
 ## Running things
 
@@ -56,7 +56,7 @@ Everything is under `{dataset_path}/{pair}/`: `downloads/`, `stages/{stage}/{cor
 - Sets keep both languages. `preprocessing/prepare.py::make_data_module` maps them to `source`/`target` for `train_args.direction` and normalizes eval sources (never references).
 
 ### Greek text for TTS (`preprocessing/tts.py`)
-A separate CPU pipeline run with `--config config/my_config_tts.yaml`. It reads `stages/raw` and writes `stages/tts_*` and `tts/{corpus}/{clean,needs_tn}.csv`. Don't use `pipeline.py --corpora` for this: `dedup` would overwrite the NMT stage with a subset of the corpora.
+A separate CPU pipeline run with `--config config/my_config_lab.yaml`. It reads `stages/raw` and writes `stages/tts_*` and `tts/{corpus}/{clean,needs_tn}.csv`. Don't use `pipeline.py --corpora` for this: `dedup` would overwrite the NMT stage with a subset of the corpora.
 
 ## Gotchas
 - Don't name a module after a stdlib one (`io.py`, `parser`-like names in new packages). Scripts run as `python preprocessing/x.py` put `preprocessing/` first on `sys.path`.

@@ -1,8 +1,8 @@
 """Greek sentences for TTS, taken from the Greek side of OPUS corpora. Separate from the NMT pipeline.
 
-    python constructors/opus.py --config config/my_config_tts.yaml --corpora TED2020 SETIMES QED wikimedia WikiMatrix
-    python preprocessing/tts.py --config config/my_config_tts.yaml --steps all
-    python preprocessing/report.py inspect --config config/my_config_tts.yaml --stage tts_clean --corpus QED --reason stress
+    python constructors/opus.py --config config/my_config_lab.yaml --corpora TED2020 SETIMES QED wikimedia WikiMatrix
+    python preprocessing/tts.py --config config/my_config_lab.yaml --steps all
+    python preprocessing/report.py inspect --config config/my_config_lab.yaml --stage tts_clean --corpus QED --reason stress
 
 Steps: `clean` (normalize, strip text nobody would read aloud, filter), `dedup` (one copy per sentence, ignoring
 case and punctuation), `export` (tts/{corpus}/clean.csv and needs_tn.csv), `report`.

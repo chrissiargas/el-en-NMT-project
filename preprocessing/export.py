@@ -193,11 +193,11 @@ def write_manifest(conf, out: str, summary: str, manifest: List[Dict]):
         rows = [m for m in manifest if m['stage'] == stage]
         lines.append(f'| `{stage}/*.tar` ({len(rows)} files) | stage `{stage}`, one tar per corpus | '
                      f'{sum(m["pairs"] or 0 for m in rows):,} | {sum(m["bytes"] for m in rows) / 1e9:,.2f} GB |')
-    lines += ['', 'Unpack into the local `dataset_path` (config/my_config_tts.yaml) and check:', '', '```bash',
+    lines += ['', 'Unpack into the local `dataset_path` (config/my_config_lab.yaml) and check:', '', '```bash',
               'D=/data-sinno/c.siargkas/datasets/el-en-nmt   # local dataset_path',
               f'sha256sum -c SHA256SUMS && tar -xzf {os.path.basename(summary)} -C $D && '
               'for f in */*.tar; do tar -xf $f -C $D; done',
-              'python preprocessing/report.py table --config config/my_config_tts.yaml', '```', '']
+              'python preprocessing/report.py table --config config/my_config_lab.yaml', '```', '']
     for stage in dict.fromkeys(m['stage'] for m in manifest):
         lines += [f'## {stage}', '', '| Corpus | Tier | Pairs | MB |', '| --- | --- | ---: | ---: |']
         lines += [f'| {m["corpus"]} | {m["tier"]} | {m["pairs"] or 0:,} | {m["bytes"] / 1e6:,.1f} |'
