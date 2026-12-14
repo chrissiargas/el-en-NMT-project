@@ -14,7 +14,9 @@ Run from the repo root after the three constructors. Every script takes `--exp N
 
 **The filtered corpus is `stages/quality/{corpus}/part-*.parquet`**: every pair that passed all steps, with its scores, corpus and tier.
 
-`results.py` summarizes a finished run in `reports/results/`: `summary.md`, CSV tables per corpus, tier and domain, and figures (where the pairs went, pairs kept per corpus and domain, LaBSE scores per tier with the thresholds, sentence lengths, top removal reasons). It needs matplotlib.
+`results.py` summarizes a finished run in `reports/results/`: `summary.md`, CSV tables per corpus, tier and domain, and figures (where the pairs went, pairs kept per corpus and domain, LaBSE and Bicleaner scores per tier with the thresholds, sentence lengths, top removal reasons). It needs matplotlib.
+
+`lengths.py` compares sentence lengths before filtering (`raw`) and after (`quality`), per corpus and tier, in `reports/lengths/`: word-count percentiles, the share of pairs and of all words in each length band, the share of one-word and very short pairs, and figures. It shows whether the filters favour short lines.
 
 ## The whole run in one command
 
@@ -145,6 +147,39 @@ python preprocessing/report.py bands --corpus HPLT --column bicleaner --edges 0.
 `reports/removal_rates.md` is the removal-rate table for the report.
 
 `bands` reads the `score` stage and prints, for each band of a score, the share of the corpus in it and a few random pairs. Use it to set `filter_args.quality`: raise a threshold until the band just below it reads as mostly bad pairs. The thresholds in the config are starting values and have not been tuned on the web-mined tiers.
+
+## The filtered corpus as JSON lines
+
+`export_jsonl.py` writes `{root}/jsonl/{corpus}.jsonl`, one file per corpus and one pair per line, with every column of
+the quality stage (text, origin, tier, word counts, language-ID and quality scores), and a `README.md` with the fields
+and the pairs per file. Line counts are checked against the stage's statistics; complete files are skipped on a
+re-run unless `--overwrite` is given.
+
+```bash
+python preprocessing/export_jsonl.py --config config/my_config_local.yaml
+```
+
+## Packages of aligned text
+
+`package.py` packs the corpora listed in `config/package_list.txt` as line-aligned Greek and English text
+files, for people who don't use this code:
+
+```bash
+python preprocessing/package.py --config config/my_config_local.yaml --kind original   # the OPUS archives, unchanged
+python preprocessing/package.py --config config/my_config_local.yaml --kind cleaned    # the quality stage
+```
+
+Each writes `{dataset_path}/{pair}/packages/el-en_{kind}_{date}.zip`, with one folder per corpus and a
+`MANIFEST.md` (also written beside the zip) that lists the pairs per corpus and the listed corpora left out,
+with the reason.
+- **original:** the corpus's OPUS files: `{corpus}.el-en.el`, `{corpus}.el-en.en`, the alignment ids when
+  OPUS has them, README and LICENSE.
+- **cleaned:** `{corpus}.el`, `{corpus}.en` and `{corpus}.meta.tsv` (OPUS document and line, tier,
+  language-ID and quality scores, one row per line), plus the OPUS README and LICENSE.
+
+A corpus's cleaned file is not that corpus filtered on its own: the pipeline deduplicates across all corpora
+and removes the test sets. Corpora the pipeline excludes (mirrors, software strings) have no download and no
+cleaned output, so they are listed as missing.
 
 ## Resuming and re-running
 

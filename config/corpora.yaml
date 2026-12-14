@@ -80,7 +80,7 @@ corpora:
   ELRC-3290-EUROPARL_covid:       {version: v1, tier: A, domain: medical}                #       692
   ELRC-3199-antibiotic:           {version: v1, tier: A, domain: medical}                #       990
   # PDF extraction noise: held to the Bicleaner threshold of the crawled tiers
-  EUbookshop:                     {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.7}  # 4,022,952
+  EUbookshop:                     {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.3}  # 4,022,952
 
   ## Tier A-: curated crawl and mined Wikipedia
   MaCoCu:                         {version: v2, tier: A-, domain: web}                   # 3,583,978

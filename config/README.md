@@ -122,7 +122,7 @@ The TTS side task reads its `tts_args` from `my_config_lab.yaml`; pass it with `
 One entry per OPUS corpus, keyed by its exact OPUS name:
 
 ```yaml
-EUbookshop: {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.5}
+EUbookshop: {version: v2, tier: A, domain: eu_publications, min_bicleaner: 0.3}
 ```
 
 | Field | Required | Meaning |

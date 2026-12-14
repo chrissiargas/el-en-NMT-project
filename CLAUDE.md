@@ -26,6 +26,9 @@ python preprocessing/report.py table
 python preprocessing/report.py inspect --stage rules --corpus HPLT --reason numbers -n 20
 python preprocessing/report.py bands --corpus QED --column labse   # pairs per score band, to set thresholds
 python preprocessing/results.py    # summary.md, CSV tables and figures of a finished run -> reports/results/
+python preprocessing/lengths.py    # sentence lengths, raw against kept -> reports/lengths/
+python preprocessing/export_jsonl.py   # the filtered corpus as JSON lines, one file per corpus -> jsonl/
+python preprocessing/package.py --kind original|cleaned   # aligned .el/.en text of config/package_list.txt -> packages/
 ```
 
 On space the whole run is one command, `python preprocessing/run_all.py` (`--smoke` for 4 small corpora): `check_env.py`, `constructors/opus.py`, NTREX and FLORES-200, `pipeline.py --steps all`, then `export.py`, which packs a summary bundle and `stages/quality` as one tar per corpus into `{root}/export/`. Each run logs to `reports/logs/run-{time}/` (`run.log`, `status.json`, `provenance.txt`, config copies).
@@ -51,7 +54,7 @@ Everything is under `{dataset_path}/{pair}/`: `downloads/`, `stages/{stage}/{cor
 - `langid` removes a pair only when another language is the top label with high probability. Requiring high confidence in the expected language removes good English (GlotLID has 2,060 labels).
 - Held-out pairs are not cut out of the corpora by `holdout`; `decontaminate` removes them (and any copies elsewhere) by matching normalized text against every eval set. It refuses to run if an eval file is missing.
 - `score` scores every tier and runs one spawned worker per GPU. Bicleaner-AI is a subprocess (`bicleaner_cmd`), so it lives in a TensorFlow env of its own (`/data-sinno/c.siargkas/envs/bicleaner`, `LOCAL.md` step 2b); `bicleaner_cmd: null` scores with LaBSE only. The en-el model reads English in column 1 and Greek in column 2. The real Bicleaner-AI has not been run with this code yet.
-- `quality` keeps a pair when both scores reach the thresholds of its tier (`filter_args.quality`). `min_labse` was set from the first full run's score bands (Dec 2026); `min_bicleaner` is still a starting value. No corpus has a `cap` (OpenSubtitles keeps every pair that passes).
+- `quality` keeps a pair when both scores reach the thresholds of its tier (`filter_args.quality`). `min_labse` was set from the first full run's score bands (Dec 2026). `min_bicleaner` is 0.1 for tier A (EUbookshop 0.3), a veto on clear non-translations, because Bicleaner rejected many correct but free human translations; the other tiers' values are still starting values. No corpus has a `cap` (OpenSubtitles keeps every pair that passes).
 - The `rules` step's `oov` rule builds word lists from `rules.vocab_corpora` at the `dedup` stage on each run (`preprocessing/vocab.py`, written to `stages/rules/_vocab_*.txt`); workers load them from disk, and their hash is in the step's fingerprint.
 - Sets keep both languages. `preprocessing/prepare.py::make_data_module` maps them to `source`/`target` for `train_args.direction` and normalizes eval sources (never references).
 

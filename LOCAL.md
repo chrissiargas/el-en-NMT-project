@@ -164,6 +164,11 @@ with their thresholds, sentence lengths, and the main removal reasons:
 ```bash
 python preprocessing/results.py --config config/my_config_local.yaml
 ```
+Sentence lengths before filtering and after, to check the filtered corpus is not made of short lines (written to
+`.../el-en/reports/lengths/`; percentiles, length bands, the share of words per band, figures):
+```bash
+python preprocessing/lengths.py --config config/my_config_local.yaml
+```
 What each step removed, and why:
 ```bash
 python preprocessing/report.py table --config config/my_config_local.yaml
@@ -176,8 +181,9 @@ How many pairs fall in each score band, with examples (`--column bicleaner` for 
 python preprocessing/report.py bands --config config/my_config_local.yaml --corpus HPLT --column labse --edges 0.6 0.7 0.8
 ```
 A pair is kept when both scores reach its tier's thresholds. `filter_args.quality.min_labse` was set from the
-first run's score bands (A 0.7, A- 0.75, B 0.75, B' 0.7); `min_bicleaner` (A 0.5, others 0.7, OpenSubtitles
-0.8) is still a starting value: read the Bicleaner bands before trusting it. Change them in
+first run's score bands (A 0.7, A- 0.75, B 0.75, B' 0.7). `min_bicleaner` is A 0.1 (EUbookshop 0.3), others 0.7
+(OpenSubtitles 0.8): on Tier A, Bicleaner rejected many correct but freely worded translations at 0.5, so there it
+only vetoes clear non-translations (Dec 2026). The other tiers' values are still starting values. Change them in
 `config/my_config_local.yaml`, then apply them. This takes minutes, because the scores are kept:
 ```bash
 python preprocessing/run_all.py --config config/my_config_local.yaml --from pipeline --until pipeline --steps quality sets report

@@ -83,7 +83,7 @@ filter_args:
   ## Step 7: quality cut. A pair is kept when both scores reach the thresholds of its tier (null skips a check).
   ## These are starting values: tune them with `python preprocessing/report.py bands`.
   quality:
-    min_bicleaner: {'A': 0.5, 'A-': 0.7, 'B': 0.7, "B'": 0.7}
+    min_bicleaner: {'A': 0.1, 'A-': 0.7, 'B': 0.7, "B'": 0.7}   # A: a veto on clear non-translations only (Dec 2026)
     min_labse: {'A': 0.7, 'A-': 0.75, 'B': 0.75, "B'": 0.7}   # read from the score bands, Dec 2026
     max_pairs: null                # optional budget for the non-A tiers together, best Bicleaner first
     temperature: 1.2               # spreads that budget so no single crawl dominates

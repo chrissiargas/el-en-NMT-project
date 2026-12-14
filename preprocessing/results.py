@@ -45,13 +45,16 @@ from preprocessing.shards import read_stats
 LABSE_BINS = 100            # 0.01 wide
 MAX_WORDS = 150             # longer pairs are counted in the last bin (rules.max_words is 150)
 # Removal groups, in the order the stacked bars draw them (after 'kept').
-GROUPS = ['kept', 'duplicates', 'rules', 'below LaBSE threshold', 'size cap', 'other steps']
+GROUPS = ['kept', 'duplicates', 'rules', 'below Bicleaner threshold', 'below LaBSE threshold', 'size cap',
+          'other steps']
+SCORES = ['labse', 'bicleaner']
 OTHER_STEPS = ['normalize', 'decontaminate', 'langid', 'score']
 
 # Reference palette (dataviz skill, light mode), categorical slots in fixed order; validated as a set.
 INK, INK2, GRID, AXIS, SURFACE = '#191919', '#666666', '#e7e7e7', '#c2c2c2', '#ffffff'
 SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17']
-GROUP_COLORS = dict(zip(GROUPS, SERIES))
+OTHER = '#a3a3a3'  # the fold-in group is neutral, not a seventh hue
+GROUP_COLORS = {**dict(zip(GROUPS[:-1], SERIES)), 'other steps': OTHER}
 
 
 # ---------------------------------------------------------------------------------------------- counts
@@ -62,7 +65,9 @@ def group_of(stage: str, reason: str) -> str:
     if stage == 'rules':
         return 'rules'
     if stage == 'quality':
-        return 'size cap' if reason in ('over_cap', 'over_budget') else 'below LaBSE threshold'
+        if reason in ('over_cap', 'over_budget'):
+            return 'size cap'
+        return 'below Bicleaner threshold' if reason == 'below_bicleaner' else 'below LaBSE threshold'
     return 'other steps'
 
 
@@ -91,21 +96,25 @@ def count_table(conf, corpora: List[str]):
 
 def shard_histograms(task):
     stage, corpus, path = task
-    columns = ['labse'] + (['el_words', 'en_words'] if stage == 'quality' else [])
+    names = pq.read_schema(path).names
+    scores = [c for c in SCORES if c in names]
+    columns = scores + (['el_words', 'en_words'] if stage == 'quality' else [])
     table = pq.read_table(path, columns=columns)
     out = {}
-    labse = table.column('labse').to_numpy(zero_copy_only=False).astype(np.float64)
-    labse = labse[~np.isnan(labse)]
-    out['labse'] = np.histogram(np.clip(labse, 0, 1 - 1e-9), bins=LABSE_BINS, range=(0, 1))[0]
-    for column in columns[1:]:
+    for column in scores:  # both scores are in [0, 1]; a score that was not computed is null
+        values = table.column(column).to_numpy(zero_copy_only=False).astype(np.float64)
+        values = values[~np.isnan(values)]
+        if len(values):
+            out[column] = np.histogram(np.clip(values, 0, 1 - 1e-9), bins=LABSE_BINS, range=(0, 1))[0]
+    for column in columns[len(scores):]:
         words = table.column(column).to_numpy(zero_copy_only=False).astype(np.int64)
         out[column] = np.bincount(np.clip(words, 0, MAX_WORDS), minlength=MAX_WORDS + 1)
     return stage, corpus, out
 
 
 def histograms(conf, corpora: List[str]) -> Dict:
-    """{(stage, column): {corpus: counts}} for the LaBSE scores of the score and quality stages, and the
-    word counts of the quality stage."""
+    """{(stage, column): {corpus: counts}} for the LaBSE and Bicleaner scores of the score and quality stages,
+    and the word counts of the quality stage."""
     tasks = [(stage, corpus, f) for stage in ('score', 'quality') for corpus in corpora
              for f in paths.shard_files(paths.stage_dir(conf, stage, corpus))]
     result: Dict = {}
@@ -130,15 +139,15 @@ WORD_CENTERS = np.arange(MAX_WORDS + 1)
 
 
 def add_medians(table: pd.DataFrame, key: str, members: Dict[str, List[str]], hist: Dict):
-    """Median LaBSE (scored, kept) and median words (kept) of each row's corpora."""
+    """Median LaBSE and Bicleaner (scored, kept) and median words (kept) of each row's corpora."""
     def summed(stage, column, names):
         found = [hist.get((stage, column), {}).get(n) for n in names]
         found = [f for f in found if f is not None]
         return np.sum(found, axis=0) if found else np.zeros(1)
-    table['labse_median_scored'] = [round(median_of(summed('score', 'labse', members[k]), LABSE_CENTERS), 2)
-                                    for k in table[key]]
-    table['labse_median_kept'] = [round(median_of(summed('quality', 'labse', members[k]), LABSE_CENTERS), 2)
-                                  for k in table[key]]
+    for score in SCORES:
+        for stage, when in (('score', 'scored'), ('quality', 'kept')):
+            table[f'{score}_median_{when}'] = [round(median_of(summed(stage, score, members[k]), LABSE_CENTERS), 2)
+                                               for k in table[key]]
     table['el_words_median_kept'] = [median_of(summed('quality', 'el_words', members[k]), WORD_CENTERS)
                                      for k in table[key]]
     table['en_words_median_kept'] = [median_of(summed('quality', 'en_words', members[k]), WORD_CENTERS)
@@ -196,8 +205,9 @@ def stacked_shares(plt, table: pd.DataFrame, labels: List[str], title: str, path
     ax.set_xlabel('% of the raw pairs')
     ax.grid(axis='y', visible=False)
     ax.set_title(title)
-    ax.legend(handles=[Patch(color=GROUP_COLORS[g], label=g) for g in GROUPS], loc='upper center',
-              bbox_to_anchor=(0.5, -0.5 / len(table) - 0.06), ncols=len(GROUPS), fontsize=9)
+    present = [g for g in GROUPS if table[g].sum() > 0]  # e.g. no size cap: no empty legend entry
+    ax.legend(handles=[Patch(color=GROUP_COLORS[g], label=g) for g in present], loc='upper center',
+              bbox_to_anchor=(0.5, -0.5 / len(table) - 0.06), ncols=min(len(present), 4), fontsize=9)
     fig.tight_layout()
     fig.savefig(path, dpi=150, bbox_inches='tight')
     plt.close(fig)
@@ -279,19 +289,24 @@ def plots(conf, out: str, corpora_t: pd.DataFrame, tiers_t: pd.DataFrame, domain
     ranked_bars(plt, dom['domain'].tolist(), dom['kept'].tolist(), 'Pairs in the filtered corpus, by domain',
                 'pairs kept', save('kept_by_domain.png'))
 
-    thresholds = dict(conf.filter_args.quality.min_labse)
-    panels = []
-    for tier in [t for t in TIERS if tier_members.get(t)]:
-        counts = np.sum([hist[('score', 'labse')][c] for c in tier_members[tier] if c in hist.get(('score', 'labse'), {})], axis=0)
-        threshold = thresholds.get(tier)
-        below = counts[:int(round(threshold * LABSE_BINS))].sum() / max(counts.sum(), 1) if threshold else 0
-        note = (f'{millions(counts.sum())} scored pairs, median {median_of(counts, LABSE_CENTERS):.2f}'
-                + (f', {100 * below:.1f}% below the threshold {threshold}' if threshold else ''))
-        panels.append((tier, counts.reshape(-1, 2).sum(axis=1), note))
-    small_multiples(plt, panels, (np.arange(LABSE_BINS // 2) + 0.5) / (LABSE_BINS // 2), 1 / (LABSE_BINS // 2),
-                    'LaBSE score (dashed: the tier\'s threshold in filter_args.quality.min_labse)',
-                    'LaBSE scores of every scored pair, by tier (before the quality cut)', save('labse_by_tier.png'),
-                    marks=thresholds, xlim=(0, 1))
+    for score, name in (('labse', 'LaBSE'), ('bicleaner', 'Bicleaner')):
+        scored = hist.get(('score', score), {})
+        if not scored:
+            continue
+        thresholds = {t: v for t, v in dict(getattr(conf.filter_args.quality, f'min_{score}') or {}).items()
+                      if v is not None}
+        panels = []
+        for tier in [t for t in TIERS if any(c in scored for c in tier_members.get(t, []))]:
+            counts = np.sum([scored[c] for c in tier_members[tier] if c in scored], axis=0)
+            threshold = thresholds.get(tier)
+            below = counts[:int(round(threshold * LABSE_BINS))].sum() / max(counts.sum(), 1) if threshold else 0
+            note = (f'{millions(counts.sum())} scored pairs, median {median_of(counts, LABSE_CENTERS):.2f}'
+                    + (f', {100 * below:.1f}% below the threshold {threshold}' if threshold else ''))
+            panels.append((tier, counts.reshape(-1, 2).sum(axis=1), note))
+        small_multiples(plt, panels, (np.arange(LABSE_BINS // 2) + 0.5) / (LABSE_BINS // 2), 1 / (LABSE_BINS // 2),
+                        f'{name} score (dashed: the tier\'s threshold in filter_args.quality.min_{score})',
+                        f'{name} scores of every scored pair, by tier (before the quality cut)',
+                        save(f'{score}_by_tier.png'), marks=thresholds, xlim=(0, 1))
 
     panels = []
     for tier in [t for t in TIERS if tier_members.get(t)]:
@@ -333,6 +348,8 @@ def write_summary(path: str, corpora_t, tiers_t, domains_t, reasons, sets_t, fig
              f'({100 * total.kept / max(total.raw, 1):.1f}%)',
              f'- median LaBSE of the kept pairs: {total.labse_median_kept:.2f} '
              f'(of every scored pair: {total.labse_median_scored:.2f})',
+             f'- median Bicleaner of the kept pairs: {total.bicleaner_median_kept:.2f} '
+             f'(of every scored pair: {total.bicleaner_median_scored:.2f})',
              f'- median length of the kept pairs: {total.el_words_median_kept:.0f} Greek / '
              f'{total.en_words_median_kept:.0f} English words', '',
              '## By tier', '', tiers_t.to_markdown(**numeric), '',
@@ -389,7 +406,7 @@ def run(conf, corpora: List[str], out: str, top: int):
     reasons.to_csv(os.path.join(out, 'reasons.csv'), index=False)
     long = []
     for (stage, column), per_corpus in hist.items():
-        edges = LABSE_CENTERS - 0.5 / LABSE_BINS if column == 'labse' else WORD_CENTERS
+        edges = LABSE_CENTERS - 0.5 / LABSE_BINS if column in SCORES else WORD_CENTERS
         for corpus, counts in per_corpus.items():
             long += [{'stage': stage, 'column': column, 'corpus': corpus, 'bin': round(float(b), 3), 'pairs': int(n)}
                      for b, n in zip(edges, counts) if n]

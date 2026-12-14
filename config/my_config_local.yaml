@@ -106,7 +106,7 @@ filter_args:
     labse_fp16: true
   quality:
     min_bicleaner:
-      A: 0.5
+      A: 0.1
       A-: 0.7
       B: 0.7
       B': 0.7
